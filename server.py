@@ -1,752 +1,904 @@
 ﻿import hashlib
-import io
+import hmac
 import json
 import os
-import random
-import re
+import secrets
 import smtplib
-import string
-import time
+import ssl
 import urllib.parse
-import urllib.request
-import uuid
-from datetime import datetime
-from email.mime.image import MIMEImage
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import unquote, urlparse
+from datetime import datetime, timedelta
+from email.message import EmailMessage
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import mysql.connector
+from mysql.connector import Error as MySQLError
 
-HOST = "0.0.0.0"
-PORT = int(os.environ.get("PORT", 8000))
-ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
-
-MYSQL_HOST = os.environ.get("MYSQL_HOST", "127.0.0.1").strip()
-MYSQL_PORT = int(os.environ.get("MYSQL_PORT", "3306").strip() or "3306")
-MYSQL_USER = os.environ.get("MYSQL_USER", "root").strip()
-MYSQL_PASSWORD = os.environ.get("MYSQL_PASSWORD", "")
-MYSQL_DB = os.environ.get("MYSQL_DB", "kick_ticket").strip()
-
-SMTP_HOST = os.environ.get("SMTP_HOST", "smtp-relay.brevo.com").strip()
-SMTP_PORT = int(os.environ.get("SMTP_PORT", "587").strip() or "587")
-SMTP_LOGIN = os.environ.get("SMTP_LOGIN", "c6ff97001@smtp-brevo.com").strip()
-SMTP_APP_PASSWORD = os.environ.get(
-    "SMTP_APP_PASSWORD",
-    "xsmtpsib-0a860a8e16734150dab4fa9839c359cafc88182dad2bfcb88913557e94dc1e0d-9kTPpjb39waQUcKA",
-).replace(" ", "").strip()
-SMTP_SENDER = os.environ.get("SMTP_SENDER", "kickticket25@gmail.com").strip()
-
-OTP_TTL_SECONDS = 180
-PENDING_OTPS = {}
+BASE_DIR = Path(__file__).resolve().parent
 
 
-def get_db_conn():
-    return mysql.connector.connect(
-        host=MYSQL_HOST,
-        port=MYSQL_PORT,
-        user=MYSQL_USER,
-        password=MYSQL_PASSWORD,
-        database=MYSQL_DB,
-        autocommit=False,
-    )
+def get_db_connection():
+    host = os.environ.get("MYSQL_HOST", "localhost")
+    port = int(os.environ.get("MYSQL_PORT", "3306"))
+    user = os.environ.get("MYSQL_USER", "root")
+    password = os.environ.get("MYSQL_PASSWORD", "")
+    database = os.environ.get("MYSQL_DB", "defaultdb")
+
+    ssl_disabled = os.environ.get("MYSQL_SSL_DISABLED", "").lower() in ("1", "true", "yes")
+    conn_kwargs = {
+        "host": host,
+        "port": port,
+        "user": user,
+        "password": password,
+        "database": database,
+        "autocommit": False,
+        "charset": "utf8mb4",
+    }
+    if not ssl_disabled and host not in ("localhost", "127.0.0.1"):
+        conn_kwargs["ssl_verify_cert"] = False
+
+    return mysql.connector.connect(**conn_kwargs)
 
 
-def hash_password(raw_password):
-    return hashlib.sha256(str(raw_password or "").encode("utf-8")).hexdigest()
+def hash_password(password: str, salt: str | None = None) -> str:
+    if salt is None:
+        salt = secrets.token_hex(16)
+    dk = hashlib.scrypt(password.encode("utf-8"), salt=salt.encode("utf-8"), n=16384, r=8, p=1)
+    return f"{salt}${dk.hex()}"
 
 
-def generate_qr_png_bytes(code_text):
-    qr_url = "https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=12&data=" + urllib.parse.quote(str(code_text))
+def verify_password(password: str, stored_hash: str) -> bool:
     try:
-        req = urllib.request.Request(qr_url, headers={"User-Agent": "KickTicket/1.0"})
-        with urllib.request.urlopen(req, timeout=6) as resp:
-            data = resp.read()
-            if data and len(data) > 100:
-                return data
+        salt, hex_hash = stored_hash.split("$", 1)
+        dk = hashlib.scrypt(password.encode("utf-8"), salt=salt.encode("utf-8"), n=16384, r=8, p=1)
+        return hmac.compare_digest(dk.hex(), hex_hash)
     except Exception:
-        pass
+        return False
+
+
+def hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def send_email_smtp(to_email: str, subject: str, body_text: str) -> tuple[bool, str]:
+    smtp_host = os.environ.get("SMTP_HOST", "").strip()
+    smtp_port = int(os.environ.get("SMTP_PORT", "587"))
+    smtp_login = os.environ.get("SMTP_LOGIN", "").strip()
+    smtp_password = os.environ.get("SMTP_APP_PASSWORD", "").strip()
+    smtp_sender = os.environ.get("SMTP_SENDER", smtp_login).strip()
+
+    if not smtp_host or not smtp_sender:
+        return False, "SMTP not configured"
+
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = smtp_sender
+    msg["To"] = to_email
+    msg.set_content(body_text)
+
     try:
-        import qrcode
-        buf = io.BytesIO()
-        qrcode.make(str(code_text)).save(buf, format="PNG")
-        return buf.getvalue()
-    except Exception:
-        return None
-
-
-def send_email_message(to_email, subject, html_body, plain_text, qr_png_bytes=None, qr_cid="ticketqr"):
-    to_addr = str(to_email or "").strip().lower()
-    if not to_addr or "@" not in to_addr:
-        return False, "البريد الإلكتروني غير صالح"
-
-    if not SMTP_LOGIN or not SMTP_APP_PASSWORD:
-        print(f"[MAIL-DEV] To: {to_addr} | Subject: {subject}\n{plain_text}")
-        return True, "تم تجهيز الإشعار محلياً"
-
-    try:
-        msg = MIMEMultipart("related")
-        msg["Subject"] = subject
-        msg["From"] = f"Kick Ticket <{SMTP_SENDER or SMTP_LOGIN}>"
-        msg["To"] = to_addr
-
-        alt = MIMEMultipart("alternative")
-        alt.attach(MIMEText(plain_text, "plain", "utf-8"))
-        alt.attach(MIMEText(html_body, "html", "utf-8"))
-        msg.attach(alt)
-
-        if qr_png_bytes:
-            img = MIMEImage(qr_png_bytes, _subtype="png")
-            img.add_header("Content-ID", f"<{qr_cid}>")
-            img.add_header("Content-Disposition", "inline", filename="ticket-qr.png")
-            msg.attach(img)
-
-        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=12) as server:
-            server.ehlo()
-            server.starttls()
-            server.ehlo()
-            server.login(SMTP_LOGIN, SMTP_APP_PASSWORD)
-            server.sendmail(SMTP_SENDER or SMTP_LOGIN, [to_addr], msg.as_string())
-
-        print(f"[MAIL-SENT] Delivered to {to_addr}: {subject}")
-        return True, "تم الإرسال إلى الجيميل بنجاح"
+        if smtp_port == 465:
+            context = ssl.create_default_context()
+            with smtplib.SMTP_SSL(smtp_host, smtp_port, context=context, timeout=15) as server:
+                if smtp_login and smtp_password:
+                    server.login(smtp_login, smtp_password)
+                server.send_message(msg)
+        else:
+            with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as server:
+                server.ehlo()
+                try:
+                    server.starttls(context=ssl.create_default_context())
+                    server.ehlo()
+                except Exception:
+                    pass
+                if smtp_login and smtp_password:
+                    server.login(smtp_login, smtp_password)
+                server.send_message(msg)
+        return True, "Sent"
     except Exception as exc:
-        print(f"[MAIL-ERR] Failed to send to {to_addr}: {exc}")
-        return False, f"تعذر إرسال الإيميل: {exc}"
+        return False, str(exc)
 
 
-def send_otp_email(to_email, otp_code):
-    subject = "Kick Ticket - رمز التحقق لتغيير كلمة المرور (OTP)"
-    plain = f"رمز التحقق الخاص بك هو: {otp_code}\nصالح لمدة 3 دقائق."
-    html = f"""
-    <div dir="rtl" style="font-family:Arial,sans-serif;background:#0f172a;color:#f8fafc;padding:24px;border-radius:12px;max-width:480px;margin:auto">
-      <h2 style="margin-top:0;color:#38bdf8">Kick Ticket · استعادة كلمة المرور</h2>
-      <p>تم طلب إعادة تعيين كلمة المرور لحسابك المسجل بهذا البريد.</p>
-      <div style="background:#1e293b;border:1px solid #334155;padding:16px;border-radius:10px;text-align:center;margin:18px 0">
-        <div style="font-size:13px;color:#94a3b8;margin-bottom:6px">رمز التحقق (OTP)</div>
-        <div style="font-size:28px;font-weight:bold;letter-spacing:6px;color:#4ade80">{otp_code}</div>
-      </div>
-      <p style="font-size:13px;color:#94a3b8">الرمز صالح لمدة 3 دقائق. إذا لم تطلب هذا الإجراء فتجاهل الرسالة.</p>
-    </div>
-    """
-    return send_email_message(to_email, subject, html, plain)
-
-
-def send_booking_confirmation_email(to_email, ticket):
-    code = ticket.get("code", "")
-    match_title = ticket.get("matchTitle", "")
-    details = ticket.get("details", "")
-    venue = ticket.get("venue", "")
-    seat_disp_str = ticket.get("seatDisplay", ticket.get("seat", ""))
-    holder = ticket.get("holderName", "Fan")
-    price = ticket.get("price", "")
-
-    qr_bytes = generate_qr_png_bytes(code)
-    qr_fallback_url = "https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=12&data=" + urllib.parse.quote(code)
-    img_src = "cid:ticketqr" if qr_bytes else qr_fallback_url
-
-    subject = f"تأكيد حجز تذكرة المباراة - {match_title} ({code})"
-    plain = (
-        f"تم تأكيد حجز تذكرتك بنجاح!\n"
-        f"المباراة: {match_title}\n"
-        f"التفاصيل: {details}\n"
-        f"الملعب: {venue}\n"
-        f"المقعد: {seat_disp_str}\n"
-        f"اسم المشجع: {holder}\n"
-        f"السعر: EGP {price}\n"
-        f"كود التذكرة والـ QR: {code}\n"
+def get_auth_user(cursor, auth_header: str | None) -> dict | None:
+    if not auth_header or not auth_header.startswith("Bearer "):
+        return None
+    token = auth_header[7:].strip()
+    if not token:
+        return None
+    t_hash = hash_token(token)
+    cursor.execute(
+        """
+        SELECT u.id, u.name, u.email, u.phone, u.role
+        FROM sessions s
+        JOIN users u ON u.id = s.user_id
+        WHERE s.token_hash = %s AND s.expires_at > NOW()
+        """,
+        (t_hash,),
     )
-    html = f"""
-    <div dir="rtl" style="font-family:Arial,sans-serif;background:#0f172a;color:#f8fafc;padding:24px;border-radius:14px;max-width:520px;margin:auto">
-      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:12px;margin-bottom:16px">
-        <h2 style="margin:0;color:#4ade80">تأكيد حجز التذكرة</h2>
-        <span style="background:#1e293b;color:#38bdf8;padding:6px 12px;border-radius:8px;font-weight:bold">{code}</span>
-      </div>
-      <p style="margin-top:0">مرحباً <b>{holder}</b>، تم تأكيد حجز مقعدك بنجاح. احتفظ برمز الـ QR التالي لإبرازه عند البوابة:</p>
-      <div style="background:#1e293b;padding:16px;border-radius:12px;line-height:1.8;margin:14px 0">
-        <div><b>المباراة:</b> {match_title}</div>
-        <div><b>البطولة والموعد:</b> {details}</div>
-        <div><b>الملعب:</b> {venue}</div>
-        <div><b>المقعد:</b> {seat_disp_str}</div>
-        <div><b>المبلغ المدفوع:</b> EGP {price}</div>
-      </div>
-      <div style="background:#ffffff;padding:16px;border-radius:12px;text-align:center;margin:18px 0">
-        <img src="{img_src}" alt="Ticket QR {code}" width="210" height="210" style="display:block;margin:0 auto" />
-        <div style="color:#0f172a;font-weight:bold;margin-top:8px;letter-spacing:2px">{code}</div>
-      </div>
-      <p style="font-size:12px;color:#94a3b8;margin-bottom:0">يرجى عدم مشاركة رمز الـ QR مع أي شخص آخر لأن التذكرة تُستخدم مرة واحدة عند الدخول.</p>
-    </div>
-    """
-    return send_email_message(to_email, subject, html, plain, qr_png_bytes=qr_bytes, qr_cid="ticketqr")
-
-
-def parse_match_datetime(date_label, now=None):
-    if now is None:
-        now = datetime.now()
-    s = str(date_label or "").strip()
-    m_date = re.search(r"(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?", s)
-    if not m_date:
+    row = cursor.fetchone()
+    if not row:
         return None
-    day = int(m_date.group(1))
-    month = int(m_date.group(2))
-    year_raw = m_date.group(3)
-    if year_raw:
-        year = int(year_raw) + (2000 if len(year_raw) == 2 else 0)
-    else:
-        year = now.year
-        if now.month >= 11 and month <= 2:
-            year += 1
-        elif now.month <= 2 and month >= 11:
-            year -= 1
-    hour, minute = 23, 59
-    m_time = re.search(r"(\d{1,2}):(\d{2})\s*(AM|PM)?", s, re.IGNORECASE)
-    if m_time:
-        hour = int(m_time.group(1))
-        minute = int(m_time.group(2))
-        ampm = (m_time.group(3) or "").upper()
-        if ampm == "PM" and hour < 12:
-            hour += 12
-        elif ampm == "AM" and hour == 12:
-            hour = 0
-    try:
-        return datetime(year, month, day, hour, minute)
-    except ValueError:
-        return None
+    return {"id": row[0], "name": row[1], "email": row[2], "phone": row[3], "role": row[4]}
 
 
-def is_match_expired(date_label, kickoff_at=None, now=None):
-    if now is None:
-        now = datetime.now()
-    if isinstance(kickoff_at, datetime):
-        return now >= kickoff_at
-    dt = parse_match_datetime(date_label, now)
-    return bool(dt and now >= dt)
+def section_price_multiplier(section: str) -> float:
+    s = (section or "").strip().lower()
+    if "first" in s or "1" in s or "أولى" in s or "اولى" in s:
+        return 2.0
+    if "second" in s or "2" in s or "ثانية" in s or "تانيه" in s:
+        return 1.5
+    return 1.0
 
 
-def purge_expired_matches_sql(cur):
-    cur.execute("SELECT id, date_label, kickoff_at FROM matches")
-    rows = cur.fetchall()
-    now = datetime.now()
-    for mid, dlabel, ko in rows:
-        if is_match_expired(dlabel, ko, now):
-            cur.execute("DELETE FROM tickets WHERE match_id = %s", (mid,))
-            cur.execute("DELETE FROM matches WHERE id = %s", (mid,))
+def section_column_prefix(section: str) -> str:
+    s = (section or "").strip().lower()
+    if "first" in s or "1" in s or "أولى" in s or "اولى" in s:
+        return "first"
+    if "second" in s or "2" in s or "ثانية" in s or "تانيه" in s:
+        return "second"
+    return "third"
 
 
-def get_or_create_lookup_id(cur, table, name_col, val):
-    name = str(val or "").strip() or "Default"
-    cur.execute(f"SELECT id FROM {table} WHERE LOWER({name_col}) = LOWER(%s) LIMIT 1", (name,))
-    r = cur.fetchone()
-    if r:
-        return r[0]
-    cur.execute(f"INSERT INTO {table} ({name_col}) VALUES (%s)", (name,))
-    return cur.lastrowid
+class KickTicketHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
 
+    def log_message(self, format: str, *args):
+        print(f"[HTTP] {self.address_string()} - {format % args}", flush=True)
 
-def fetch_all_matches_sql(cur):
-    purge_expired_matches_sql(cur)
-    cur.execute("""
-        SELECT
-            m.id,
-            COALESCE(ht.name, 'Home') AS home_team,
-            COALESCE(at.name, 'Away') AS away_team,
-            COALESCE(tr.name, 'Egyptian Premier League') AS tournament,
-            m.date_label,
-            COALESCE(v.name, 'Stadium') AS venue,
-            m.base_price,
-            m.capacity,
-            m.sold,
-            m.cap_first, m.sold_first,
-            m.cap_second, m.sold_second,
-            m.cap_third, m.sold_third
-        FROM matches m
-        LEFT JOIN teams ht ON m.home_team_id = ht.id
-        LEFT JOIN teams at ON m.away_team_id = at.id
-        LEFT JOIN tournaments tr ON m.tournament_id = tr.id
-        LEFT JOIN venues v ON m.venue_id = v.id
-        ORDER BY m.sort_order ASC, m.created_at DESC
-    """)
-    cols = [c[0] for c in cur.description]
-    out = []
-    for row in cur.fetchall():
-        d = dict(zip(cols, row))
-        mid = d["id"]
-        cur.execute("SELECT section, row_no, seat_no FROM tickets WHERE match_id = %s AND status != 'Cancelled'", (mid,))
-        taken = []
-        for sec, r_no, s_no in cur.fetchall():
-            taken.append(f"Section {str(sec or 'FIRST').upper()}, Row {r_no}, Seat {s_no}")
-        out.append({
-            "id": mid,
-            "homeTeam": d["home_team"],
-            "awayTeam": d["away_team"],
-            "tournament": d["tournament"],
-            "dateLabel": d["date_label"],
-            "venue": d["venue"],
-            "basePrice": int(d["base_price"] or 75),
-            "capacity": int(d["capacity"] or 10000),
-            "sold": int(d["sold"] or 0),
-            "tiers": {
-                "FIRST":  {"label": "First Class",  "price": 200, "capacity": int(d["cap_first"] or 2000),  "sold": int(d["sold_first"] or 0),  "rows": 100, "cols": 20},
-                "SECOND": {"label": "Second Class", "price": 100, "capacity": int(d["cap_second"] or 3000), "sold": int(d["sold_second"] or 0), "rows": 120, "cols": 25},
-                "THIRD":  {"label": "Third Class",  "price": 75,  "capacity": int(d["cap_third"] or 5000),  "sold": int(d["sold_third"] or 0),  "rows": 200, "cols": 25},
-            },
-            "takenSeats": taken,
-            "heldSeats": [],
-        })
-    return out
+    def _set_cors_headers(self):
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
 
-
-def fetch_all_tickets_sql(cur):
-    cur.execute("""
-        SELECT
-            t.code,
-            t.match_id,
-            t.section,
-            t.row_no,
-            t.seat_no,
-            t.holder_name,
-            t.price,
-            t.status,
-            t.seat_key,
-            COALESCE(ht.name, 'Home') AS home_team,
-            COALESCE(at.name, 'Away') AS away_team,
-            COALESCE(tr.name, 'Egyptian Premier League') AS tournament,
-            m.date_label,
-            COALESCE(v.name, 'Stadium') AS venue,
-            u.email AS owner_email
-        FROM tickets t
-        LEFT JOIN matches m ON t.match_id = m.id
-        LEFT JOIN teams ht ON m.home_team_id = ht.id
-        LEFT JOIN teams at ON m.away_team_id = at.id
-        LEFT JOIN tournaments tr ON m.tournament_id = tr.id
-        LEFT JOIN venues v ON m.venue_id = v.id
-        LEFT JOIN users u ON t.user_id = u.id
-        ORDER BY t.created_at DESC
-    """)
-    cols = [c[0] for c in cur.description]
-    out = []
-    for row in cur.fetchall():
-        d = dict(zip(cols, row))
-        sec = (d["section"] or "FIRST").upper()
-        tier_names = {"FIRST": "First Class", "SECOND": "Second Class", "THIRD": "Third Class"}
-        tname = tier_names.get(sec, f"Section {sec}")
-        out.append({
-            "code": d["code"],
-            "matchId": d["match_id"],
-            "matchTitle": f"{d['home_team']} vs {d['away_team']}",
-            "details": f"{d['tournament']} · {d['date_label'] or ''}".strip(" ·"),
-            "venue": d["venue"],
-            "seat": f"Section {sec}, Row {d['row_no']}, Seat {d['seat_no']}",
-            "seatDisplay": f"{tname} · Row {d['row_no']} · Seat {d['seat_no']}",
-            "holderName": d["holder_name"],
-            "ownerEmail": d["owner_email"] or "",
-            "price": int(d["price"] or 200),
-            "status": d["status"],
-        })
-    return out
-
-
-def parse_seat_parts(seat_str):
-    s = str(seat_str or "Section FIRST, Row 1, Seat 1").replace("·", ",")
-    sec, r_no, s_no = "FIRST", 1, 1
-    up = s.upper()
-    if "SECTION SECOND" in up:
-        sec = "SECOND"
-    elif "SECTION THIRD" in up:
-        sec = "THIRD"
-    m_r = re.search(r"row\s+(\d+)", s, re.IGNORECASE)
-    m_s = re.search(r"seat\s+(\d+)", s, re.IGNORECASE)
-    if m_r:
-        r_no = int(m_r.group(1))
-    if m_s:
-        s_no = int(m_s.group(1))
-    prices = {"FIRST": 200, "SECOND": 100, "THIRD": 75}
-    return sec, r_no, s_no, prices.get(sec, 200)
-
-
-class Handler(SimpleHTTPRequestHandler):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, directory=ROOT_DIR, **kwargs)
-
-    def log_message(self, fmt, *args):
-        print(f"[REQ] {self.address_string()} - {fmt % args}")
-
-    def send_json(self, code, data):
-        b = json.dumps(data, ensure_ascii=False).encode("utf-8")
-        self.send_response(code)
+    def _send_json(self, status_code: int, payload: dict):
+        raw = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
+        self.send_response(status_code)
+        self._set_cors_headers()
         self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(b)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
-        self.wfile.write(b)
+        self.wfile.write(raw)
 
-    def read_body(self):
-        n = int(self.headers.get("Content-Length", "0") or "0")
-        return json.loads(self.rfile.read(n).decode("utf-8")) if n > 0 else {}
+    def _read_json_body(self) -> dict:
+        length = int(self.headers.get("Content-Length", "0") or "0")
+        if length <= 0:
+            return {}
+        raw = self.rfile.read(length)
+        return json.loads(raw.decode("utf-8"))
 
-    def translate_path(self, p):
-        cp = unquote(urlparse(p).path)
-        if cp in ("/db.json", "/server.py", "/server.js"):
-            return os.path.join(ROOT_DIR, "__forbidden__")
-        return super().translate_path(p)
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self._set_cors_headers()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def do_GET(self):
-        p = unquote(urlparse(self.path).path)
-        if p == "/api/matches":
-            conn = get_db_conn()
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+
+        if path == "/api/health":
             try:
+                conn = get_db_connection()
                 cur = conn.cursor()
-                data = fetch_all_matches_sql(cur)
-                conn.commit()
-                return self.send_json(200, data)
-            finally:
+                cur.execute("SELECT 1")
+                cur.fetchone()
+                cur.close()
                 conn.close()
-        if p == "/api/tickets/mine":
-            conn = get_db_conn()
-            try:
-                cur = conn.cursor()
-                data = fetch_all_tickets_sql(cur)
-                return self.send_json(200, data)
-            finally:
-                conn.close()
-        super().do_GET()
+                self._send_json(200, {"ok": True, "status": "healthy", "db": "connected"})
+            except Exception as exc:
+                self._send_json(500, {"ok": False, "status": "unhealthy", "error": str(exc)})
+            return
+
+        if path == "/api/matches":
+            self._handle_get_matches()
+            return
+
+        if path == "/api/me":
+            self._handle_get_me()
+            return
+
+        if path == "/api/tickets":
+            self._handle_get_tickets()
+            return
+
+        if path.startswith("/api/tickets/"):
+            code = urllib.parse.unquote(path[len("/api/tickets/"):]).strip()
+            self._handle_get_single_ticket(code)
+            return
+
+        self._serve_static_file(path)
 
     def do_POST(self):
-        p = unquote(urlparse(self.path).path)
-        body = self.read_body()
-        conn = get_db_conn()
-        try:
-            cur = conn.cursor()
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
 
-            if p == "/api/auth/register":
-                em = str(body.get("email", "")).strip().lower()
-                pw = str(body.get("password", ""))
-                nm = str(body.get("name") or (em.split("@")[0] if em else "Fan")).strip()
-                ph = str(body.get("phone", "")).strip() or None
-                if not em or not pw:
-                    return self.send_json(400, {"message": "البريد الإلكتروني وكلمة المرور مطلوبان"})
-                cur.execute("SELECT id FROM users WHERE LOWER(email) = %s LIMIT 1", (em,))
-                if cur.fetchone():
-                    return self.send_json(409, {"message": "هذا البريد الإلكتروني مسجل بالفعل"})
-                pw_hash = hash_password(pw)
-                cur.execute(
-                    "INSERT INTO users (name, email, phone, password_hash, role) VALUES (%s, %s, %s, %s, 'fan')",
-                    (nm, em, ph, pw_hash),
-                )
-                uid = cur.lastrowid
-                conn.commit()
-                return self.send_json(201, {
-                    "token": "mysql-session-token",
-                    "user": {"id": uid, "name": nm, "email": em, "phone": ph or "", "role": "fan"},
-                })
+        if path == "/api/auth/register":
+            self._handle_register()
+            return
+        if path == "/api/auth/login":
+            self._handle_login()
+            return
+        if path == "/api/auth/logout":
+            self._handle_logout()
+            return
+        if path == "/api/auth/forgot-password":
+            self._handle_forgot_password()
+            return
+        if path == "/api/orders":
+            self._handle_create_order()
+            return
+        if path == "/api/tickets/cancel":
+            self._handle_cancel_ticket()
+            return
+        if path == "/api/gate/scan":
+            self._handle_gate_scan(confirm=False)
+            return
+        if path == "/api/gate/confirm":
+            self._handle_gate_scan(confirm=True)
+            return
 
-            if p == "/api/auth/login":
-                em = str(body.get("email", "")).strip().lower()
-                pw = str(body.get("password", ""))
-                if not em or not pw:
-                    return self.send_json(400, {"message": "أدخل البريد الإلكتروني وكلمة المرور"})
-                cur.execute("SELECT id, name, email, phone, password_hash, role FROM users WHERE LOWER(email) = %s LIMIT 1", (em,))
-                row = cur.fetchone()
-                if not row:
-                    return self.send_json(401, {"message": "الحساب غير مسجل، أنشئ حساباً أولاً"})
-                uid, nm, u_em, u_ph, u_hash, u_role = row
-                if u_hash != hash_password(pw):
-                    return self.send_json(401, {"message": "كلمة المرور غير صحيحة"})
-                return self.send_json(200, {
-                    "token": "mysql-session-token",
-                    "user": {"id": uid, "name": nm, "email": u_em, "phone": u_ph or "", "role": u_role},
-                })
-
-            if p == "/api/auth/forgot-password":
-                em = str(body.get("email", "")).strip().lower()
-                ph = str(body.get("phone", "")).strip()
-                row = None
-                if em:
-                    cur.execute("SELECT email FROM users WHERE LOWER(email) = %s LIMIT 1", (em,))
-                    row = cur.fetchone()
-                elif ph:
-                    cur.execute("SELECT email FROM users WHERE phone = %s LIMIT 1", (ph,))
-                    row = cur.fetchone()
-                if not row:
-                    return self.send_json(404, {"message": "لا يوجد حساب مسجل بهذه البيانات"})
-                target_email = str(row[0] or "").strip().lower()
-                otp_code = "".join(random.choices(string.digits, k=6))
-                PENDING_OTPS[target_email] = {
-                    "code": otp_code,
-                    "expires_at": time.time() + OTP_TTL_SECONDS,
-                }
-                ok, msg = send_otp_email(target_email, otp_code)
-                if not ok:
-                    return self.send_json(500, {"message": msg})
-                payload = {"ok": True, "email": target_email, "expiresIn": OTP_TTL_SECONDS, "message": msg}
-                if not SMTP_LOGIN or not SMTP_APP_PASSWORD:
-                    payload["devOtp"] = otp_code
-                return self.send_json(200, payload)
-
-            if p == "/api/auth/reset-password":
-                em = str(body.get("email", "")).strip().lower()
-                otp = str(body.get("otp", "")).strip()
-                new_pw = str(body.get("newPassword", ""))
-                if not em or not otp or not new_pw:
-                    return self.send_json(400, {"message": "أدخل البريد الإلكتروني ورمز OTP وكلمة المرور الجديدة"})
-                rec = PENDING_OTPS.get(em)
-                if not rec or time.time() > rec["expires_at"]:
-                    PENDING_OTPS.pop(em, None)
-                    return self.send_json(400, {"message": "انتهت مدة صلاحية الرمز (3 دقائق)، اضغط إعادة إرسال الرمز"})
-                if rec["code"] != otp:
-                    return self.send_json(400, {"message": "رمز OTP غير صحيح"})
-                cur.execute("UPDATE users SET password_hash = %s WHERE LOWER(email) = %s", (hash_password(new_pw), em))
-                if cur.rowcount == 0:
-                    return self.send_json(404, {"message": "الحساب غير موجود"})
-                conn.commit()
-                PENDING_OTPS.pop(em, None)
-                return self.send_json(200, {"ok": True, "message": "تم تحديث كلمة المرور بنجاح"})
-
-            if p.startswith("/api/matches/") and p.endswith("/hold"):
-                mid = p[len("/api/matches/"):-len("/hold")]
-                cur.execute("SELECT id FROM matches WHERE id = %s LIMIT 1", (mid,))
-                if not cur.fetchone():
-                    return self.send_json(404, {"message": "Match not found or already started"})
-                seat = str(body.get("seat") or "")
-                sec, r_no, s_no, _ = parse_seat_parts(seat)
-                cur.execute(
-                    "SELECT 1 FROM tickets WHERE match_id = %s AND section = %s AND row_no = %s AND seat_no = %s AND status != 'Cancelled' LIMIT 1",
-                    (mid, sec, r_no, s_no),
-                )
-                if cur.fetchone():
-                    return self.send_json(409, {"message": "هذا المقعد محجوز بالفعل"})
-                return self.send_json(200, {"ok": True})
-
-            if p == "/api/orders":
-                mid = str(body.get("matchId") or "")
-                cur.execute("""
-                    SELECT m.id, m.date_label, m.kickoff_at,
-                           COALESCE(ht.name, 'Home'), COALESCE(at.name, 'Away'),
-                           COALESCE(tr.name, 'Egyptian Premier League'), COALESCE(v.name, 'Stadium')
-                    FROM matches m
-                    LEFT JOIN teams ht ON m.home_team_id = ht.id
-                    LEFT JOIN teams at ON m.away_team_id = at.id
-                    LEFT JOIN tournaments tr ON m.tournament_id = tr.id
-                    LEFT JOIN venues v ON m.venue_id = v.id
-                    WHERE m.id = %s LIMIT 1
-                """, (mid,))
-                mrow = cur.fetchone()
-                if not mrow or is_match_expired(mrow[1], mrow[2]):
-                    return self.send_json(404, {"message": "Match not found or already started"})
-
-                _, _, _, h_name, a_name, tour_name, venue_name = mrow
-                seat = str(body.get("seat") or "Section FIRST, Row 1, Seat 1")
-                sec, r_no, s_no, price = parse_seat_parts(seat)
-                seat_key = f"Section {sec}, Row {r_no}, Seat {s_no}"
-
-                cur.execute(
-                    "SELECT 1 FROM tickets WHERE match_id = %s AND section = %s AND row_no = %s AND seat_no = %s AND status != 'Cancelled' LIMIT 1",
-                    (mid, sec, r_no, s_no),
-                )
-                if cur.fetchone():
-                    return self.send_json(409, {"message": "هذا المقعد محجوز بالفعل لهذه المباراة"})
-
-                user_email = str(body.get("userEmail") or "").strip().lower()
-                uid = None
-                if user_email:
-                    cur.execute("SELECT id, name FROM users WHERE LOWER(email) = %s LIMIT 1", (user_email,))
-                    urow = cur.fetchone()
-                    if urow:
-                        uid = urow[0]
-                if not uid:
-                    cur.execute("SELECT id FROM users ORDER BY id ASC LIMIT 1")
-                    f_u = cur.fetchone()
-                    uid = f_u[0] if f_u else None
-                if not uid:
-                    conn.rollback()
-                    return self.send_json(400, {"message": "سجل حساباً أولاً قبل إتمام الحجز"})
-
-                holder_name = str(body.get("cardHolder") or body.get("holderName") or (user_email.split("@")[0] if user_email else "Fan")).strip()
-                code = "KT-" + "".join(random.choices(string.ascii_uppercase + string.digits, k=6))
-
-                cur.execute(
-                    "INSERT INTO orders (user_id, match_id, total_amount, status) VALUES (%s, %s, %s, 'Paid')",
-                    (uid, mid, price),
-                )
-                order_id = cur.lastrowid
-
-                cur.execute("""
-                    INSERT INTO tickets (code, order_id, match_id, user_id, section, row_no, seat_no, holder_name, price, status)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'Valid')
-                """, (code, order_id, mid, uid, sec, r_no, s_no, holder_name, price))
-
-                sold_col = {"FIRST": "sold_first", "SECOND": "sold_second", "THIRD": "sold_third"}.get(sec, "sold_first")
-                cur.execute(f"UPDATE matches SET sold = sold + 1, {sold_col} = {sold_col} + 1 WHERE id = %s", (mid,))
-                conn.commit()
-
-                tier_names = {"FIRST": "First Class", "SECOND": "Second Class", "THIRD": "Third Class"}
-                t = {
-                    "code": code,
-                    "matchId": mid,
-                    "matchTitle": f"{h_name} vs {a_name}",
-                    "details": f"{tour_name} · {mrow[1] or ''}".strip(" ·"),
-                    "venue": venue_name,
-                    "seat": seat_key,
-                    "seatDisplay": f"{tier_names.get(sec, sec)} · Row {r_no} · Seat {s_no}",
-                    "holderName": holder_name,
-                    "ownerEmail": user_email,
-                    "price": price,
-                    "status": "Valid",
-                }
-
-                email_sent = False
-                email_status = ""
-                if user_email:
-                    email_sent, email_status = send_booking_confirmation_email(user_email, t)
-
-                return self.send_json(201, {**t, "emailSent": email_sent, "emailStatus": email_status})
-
-            if p == "/api/gate/validate":
-                code = str(body.get("code", "")).strip().upper()
-                cur.execute("SELECT code FROM tickets WHERE UPPER(code) = %s LIMIT 1", (code,))
-                found = cur.fetchone() is not None
-                if not found:
-                    return self.send_json(200, {"found": False})
-                all_t = fetch_all_tickets_sql(cur)
-                t = next((x for x in all_t if x["code"].upper() == code), None)
-                return self.send_json(200, {"found": bool(t), "ticket": t})
-
-            if p == "/api/gate/confirm":
-                code = str(body.get("code", "")).strip().upper()
-                cur.execute("UPDATE tickets SET status = 'Used', used_at = NOW() WHERE UPPER(code) = %s", (code,))
-                if cur.rowcount == 0:
-                    return self.send_json(404, {"message": "Ticket not found"})
-                conn.commit()
-                all_t = fetch_all_tickets_sql(cur)
-                t = next((x for x in all_t if x["code"].upper() == code), None)
-                return self.send_json(200, {"ok": True, "ticket": t})
-
-            if p == "/api/admin/matches":
-                h_name = str(body.get("homeTeam") or "Team A").strip()
-                a_name = str(body.get("awayTeam") or "Team B").strip()
-                tour_name = str(body.get("tournament") or "Egyptian Premier League").strip()
-                d_label = str(body.get("dateLabel") or "").strip()
-                venue_name = str(body.get("venue") or "Stadium").strip()
-                base_p = int(body.get("basePrice") or 75)
-                cap = int(body.get("capacity") or 10000)
-
-                if is_match_expired(d_label):
-                    return self.send_json(400, {"message": "Match date/time has already passed"})
-
-                nid = f"{h_name}-{a_name}-{uuid.uuid4().hex[:6]}".lower().replace(" ", "-")
-                ht_id = get_or_create_lookup_id(cur, "teams", "name", h_name)
-                at_id = get_or_create_lookup_id(cur, "teams", "name", a_name)
-                tr_id = get_or_create_lookup_id(cur, "tournaments", "name", tour_name)
-                v_id = get_or_create_lookup_id(cur, "venues", "name", venue_name)
-
-                cur.execute("""
-                    INSERT INTO matches (id, home_team_id, away_team_id, tournament_id, venue_id, date_label, base_price, capacity, sold, status)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 0, 'on_sale')
-                """, (nid, ht_id, at_id, tr_id, v_id, d_label, base_p, cap))
-                conn.commit()
-                all_m = fetch_all_matches_sql(cur)
-                created = next((x for x in all_m if x["id"] == nid), {"id": nid})
-                return self.send_json(201, created)
-
-            return self.send_json(404, {"message": "Endpoint not found"})
-        except Exception as exc:
-            conn.rollback()
-            print(f"[SQL-ERR] {exc}")
-            return self.send_json(500, {"message": f"خطأ في قاعدة البيانات: {exc}"})
-        finally:
-            conn.close()
+        self._send_json(404, {"ok": False, "error": "Endpoint not found"})
 
     def do_PUT(self):
-        p = unquote(urlparse(self.path).path)
-        if p == "/api/auth/profile":
-            body = self.read_body()
-            em = str(body.get("email", "")).strip().lower()
-            nm = str(body.get("name", "")).strip()
-            ph = str(body.get("phone", "")).strip() or None
-            uname = str(body.get("username", "")).strip()
-            if not em or not nm:
-                return self.send_json(400, {"message": "الاسم والبريد الإلكتروني مطلوبان"})
-            conn = get_db_conn()
-            try:
-                cur = conn.cursor()
-                cur.execute("UPDATE users SET name = %s, phone = %s WHERE LOWER(email) = %s", (nm, ph, em))
-                conn.commit()
-                return self.send_json(200, {
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/api/profile":
+            self._handle_update_profile()
+            return
+        self._send_json(404, {"ok": False, "error": "Endpoint not found"})
+
+    def do_PATCH(self):
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/api/profile":
+            self._handle_update_profile()
+            return
+        self._send_json(404, {"ok": False, "error": "Endpoint not found"})
+
+    def _serve_static_file(self, url_path: str):
+        if url_path == "/" or url_path == "":
+            rel_path = "index.html"
+        else:
+            rel_path = url_path.lstrip("/")
+
+        if not Path(rel_path).suffix and (BASE_DIR / f"{rel_path}.html").is_file():
+            rel_path = f"{rel_path}.html"
+
+        target = (BASE_DIR / rel_path).resolve()
+        if BASE_DIR not in target.parents and target != BASE_DIR:
+            self._send_json(403, {"ok": False, "error": "Forbidden"})
+            return
+
+        if not target.is_file():
+            fallback = BASE_DIR / "index.html"
+            if fallback.is_file():
+                target = fallback
+            else:
+                self._send_json(404, {"ok": False, "error": "File not found"})
+                return
+
+        mime_map = {
+            ".html": "text/html; charset=utf-8",
+            ".css": "text/css; charset=utf-8",
+            ".js": "application/javascript; charset=utf-8",
+            ".json": "application/json; charset=utf-8",
+            ".svg": "image/svg+xml",
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".webp": "image/webp",
+            ".ico": "image/x-icon",
+            ".woff2": "font/woff2",
+        }
+        content_type = mime_map.get(target.suffix.lower(), "application/octet-stream")
+        data = target.read_bytes()
+
+        self.send_response(200)
+        self._set_cors_headers()
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _handle_get_matches(self):
+        conn = None
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor(dictionary=True)
+            cur.execute("SELECT * FROM v_matches ORDER BY sort_order ASC, date_label ASC")
+            matches = cur.fetchall()
+            cur.close()
+            self._send_json(200, {"ok": True, "matches": matches})
+        except Exception as exc:
+            self._send_json(500, {"ok": False, "error": str(exc)})
+        finally:
+            if conn:
+                conn.close()
+
+    def _handle_get_me(self):
+        conn = None
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor()
+            user = get_auth_user(cur, self.headers.get("Authorization"))
+            cur.close()
+            if not user:
+                self._send_json(401, {"ok": False, "error": "Unauthorized"})
+                return
+            self._send_json(200, {"ok": True, "user": user})
+        except Exception as exc:
+            self._send_json(500, {"ok": False, "error": str(exc)})
+        finally:
+            if conn:
+                conn.close()
+
+    def _handle_register(self):
+        try:
+            data = self._read_json_body()
+        except Exception:
+            self._send_json(400, {"ok": False, "error": "Invalid JSON"})
+            return
+
+        name = (data.get("name") or "").strip()
+        email = (data.get("email") or "").strip().lower()
+        phone = (data.get("phone") or "").strip() or None
+        password = data.get("password") or ""
+
+        if not name or not email or len(password) < 4:
+            self._send_json(400, {"ok": False, "error": "Name, valid email, and password are required"})
+            return
+
+        conn = None
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor()
+            cur.execute("SELECT id FROM users WHERE email = %s", (email,))
+            if cur.fetchone():
+                self._send_json(409, {"ok": False, "error": "Email already registered"})
+                return
+
+            pw_hash = hash_password(password)
+            cur.execute(
+                "INSERT INTO users (name, email, phone, password_hash, role) VALUES (%s, %s, %s, %s, 'fan')",
+                (name, email, phone, pw_hash),
+            )
+            user_id = cur.lastrowid
+            token = secrets.token_urlsafe(32)
+            expires = datetime.utcnow() + timedelta(days=14)
+            cur.execute(
+                "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (%s, %s, %s)",
+                (hash_token(token), user_id, expires.strftime("%Y-%m-%d %H:%M:%S")),
+            )
+            conn.commit()
+            cur.close()
+            self._send_json(
+                201,
+                {
                     "ok": True,
-                    "user": {"name": nm, "email": em, "phone": ph or "", "username": uname},
-                })
-            except Exception as exc:
+                    "token": token,
+                    "user": {"id": user_id, "name": name, "email": email, "phone": phone, "role": "fan"},
+                },
+            )
+        except MySQLError as exc:
+            if conn:
                 conn.rollback()
-                return self.send_json(500, {"message": f"خطأ في تحديث البروفايل: {exc}"})
-            finally:
+            self._send_json(500, {"ok": False, "error": str(exc)})
+        finally:
+            if conn:
                 conn.close()
 
-        if p.startswith("/api/admin/matches/"):
-            mid = p[len("/api/admin/matches/"):]
-            body = self.read_body()
-            conn = get_db_conn()
-            try:
-                cur = conn.cursor()
-                cur.execute("SELECT id FROM matches WHERE id = %s LIMIT 1", (mid,))
-                if not cur.fetchone():
-                    return self.send_json(404, {"message": "Match not found"})
-                sets = []
-                params = []
-                if "homeTeam" in body:
-                    sets.append("home_team_id = %s")
-                    params.append(get_or_create_lookup_id(cur, "teams", "name", body["homeTeam"]))
-                if "awayTeam" in body:
-                    sets.append("away_team_id = %s")
-                    params.append(get_or_create_lookup_id(cur, "teams", "name", body["awayTeam"]))
-                if "tournament" in body:
-                    sets.append("tournament_id = %s")
-                    params.append(get_or_create_lookup_id(cur, "tournaments", "name", body["tournament"]))
-                if "venue" in body:
-                    sets.append("venue_id = %s")
-                    params.append(get_or_create_lookup_id(cur, "venues", "name", body["venue"]))
-                if "dateLabel" in body:
-                    sets.append("date_label = %s")
-                    params.append(body["dateLabel"])
-                if "basePrice" in body:
-                    sets.append("base_price = %s")
-                    params.append(int(body["basePrice"] or 75))
-                if "capacity" in body:
-                    sets.append("capacity = %s")
-                    params.append(int(body["capacity"] or 10000))
-                if sets:
-                    params.append(mid)
-                    cur.execute(f"UPDATE matches SET {', '.join(sets)} WHERE id = %s", params)
-                purge_expired_matches_sql(cur)
-                conn.commit()
-                return self.send_json(200, {"ok": True})
-            except Exception as exc:
-                conn.rollback()
-                return self.send_json(500, {"message": f"خطأ في التعديل: {exc}"})
-            finally:
-                conn.close()
-        return self.send_json(404, {"message": "Not found"})
+    def _handle_login(self):
+        try:
+            data = self._read_json_body()
+        except Exception:
+            self._send_json(400, {"ok": False, "error": "Invalid JSON"})
+            return
 
-    def do_DELETE(self):
-        p = unquote(urlparse(self.path).path)
-        if p.startswith("/api/admin/matches/"):
-            mid = p[len("/api/admin/matches/"):]
-            conn = get_db_conn()
-            try:
-                cur = conn.cursor()
-                cur.execute("DELETE FROM tickets WHERE match_id = %s", (mid,))
-                cur.execute("DELETE FROM matches WHERE id = %s", (mid,))
-                conn.commit()
-                return self.send_json(200, {"ok": True})
-            except Exception as exc:
+        email = (data.get("email") or "").strip().lower()
+        password = data.get("password") or ""
+        if not email or not password:
+            self._send_json(400, {"ok": False, "error": "Email and password are required"})
+            return
+
+        conn = None
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor()
+            cur.execute("SELECT id, name, email, phone, password_hash, role FROM users WHERE email = %s", (email,))
+            row = cur.fetchone()
+            if not row or not verify_password(password, row[4]):
+                self._send_json(401, {"ok": False, "error": "Invalid email or password"})
+                return
+
+            user_id, name, u_email, phone, _, role = row
+            token = secrets.token_urlsafe(32)
+            expires = datetime.utcnow() + timedelta(days=14)
+            cur.execute(
+                "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (%s, %s, %s)",
+                (hash_token(token), user_id, expires.strftime("%Y-%m-%d %H:%M:%S")),
+            )
+            conn.commit()
+            cur.close()
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "token": token,
+                    "user": {"id": user_id, "name": name, "email": u_email, "phone": phone, "role": role},
+                },
+            )
+        except Exception as exc:
+            if conn:
                 conn.rollback()
-                return self.send_json(500, {"message": f"خطأ في الحذف: {exc}"})
-            finally:
+            self._send_json(500, {"ok": False, "error": str(exc)})
+        finally:
+            if conn:
                 conn.close()
-        return self.send_json(404, {"message": "Not found"})
+
+    def _handle_logout(self):
+        auth_header = self.headers.get("Authorization") or ""
+        if auth_header.startswith("Bearer "):
+            token = auth_header[7:].strip()
+            conn = None
+            try:
+                conn = get_db_connection()
+                cur = conn.cursor()
+                cur.execute("DELETE FROM sessions WHERE token_hash = %s", (hash_token(token),))
+                conn.commit()
+                cur.close()
+            except Exception:
+                pass
+            finally:
+                if conn:
+                    conn.close()
+        self._send_json(200, {"ok": True})
+
+    def _handle_forgot_password(self):
+        try:
+            data = self._read_json_body()
+        except Exception:
+            self._send_json(400, {"ok": False, "error": "Invalid JSON"})
+            return
+
+        email = (data.get("email") or "").strip().lower()
+        if not email:
+            self._send_json(400, {"ok": False, "error": "Email is required"})
+            return
+
+        conn = None
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor()
+            cur.execute("SELECT id, name FROM users WHERE email = %s", (email,))
+            row = cur.fetchone()
+            if not row:
+                self._send_json(200, {"ok": True, "message": "If this email exists, a reset code was sent."})
+                return
+
+            user_id, name = row
+            temp_pass = secrets.token_urlsafe(8)
+            cur.execute("UPDATE users SET password_hash = %s WHERE id = %s", (hash_password(temp_pass), user_id))
+            conn.commit()
+            cur.close()
+
+            sent, info = send_email_smtp(
+                email,
+                "Kick Ticket - Password Reset",
+                f"Hello {name},\n\nYour temporary password is: {temp_pass}\nPlease log in and update your profile password.\n",
+            )
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "email_sent": sent,
+                    "info": info if not sent else "Temporary password sent to email",
+                },
+            )
+        except Exception as exc:
+            if conn:
+                conn.rollback()
+            self._send_json(500, {"ok": False, "error": str(exc)})
+        finally:
+            if conn:
+                conn.close()
+
+    def _handle_update_profile(self):
+        try:
+            data = self._read_json_body()
+        except Exception:
+            self._send_json(400, {"ok": False, "error": "Invalid JSON"})
+            return
+
+        conn = None
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor()
+            user = get_auth_user(cur, self.headers.get("Authorization"))
+            if not user:
+                self._send_json(401, {"ok": False, "error": "Unauthorized"})
+                return
+
+            new_name = (data.get("name") or user["name"]).strip()
+            new_phone = (data.get("phone") if "phone" in data else user["phone"])
+            if isinstance(new_phone, str):
+                new_phone = new_phone.strip() or None
+            new_password = (data.get("password") or "").strip()
+
+            if new_password:
+                cur.execute(
+                    "UPDATE users SET name = %s, phone = %s, password_hash = %s WHERE id = %s",
+                    (new_name, new_phone, hash_password(new_password), user["id"]),
+                )
+            else:
+                cur.execute(
+                    "UPDATE users SET name = %s, phone = %s WHERE id = %s",
+                    (new_name, new_phone, user["id"]),
+                )
+            conn.commit()
+            cur.close()
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "user": {
+                        "id": user["id"],
+                        "name": new_name,
+                        "email": user["email"],
+                        "phone": new_phone,
+                        "role": user["role"],
+                    },
+                },
+            )
+        except Exception as exc:
+            if conn:
+                conn.rollback()
+            self._send_json(500, {"ok": False, "error": str(exc)})
+        finally:
+            if conn:
+                conn.close()
+
+    def _handle_create_order(self):
+        try:
+            data = self._read_json_body()
+        except Exception:
+            self._send_json(400, {"ok": False, "error": "Invalid JSON"})
+            return
+
+        match_id = (data.get("match_id") or "").strip()
+        seats = data.get("seats") or []
+        card_holder = (data.get("card_holder") or "").strip() or None
+        card_last4 = (data.get("card_last4") or "").strip()[-4:] or None
+
+        if not match_id or not isinstance(seats, list) or len(seats) == 0:
+            self._send_json(400, {"ok": False, "error": "match_id and at least one seat are required"})
+            return
+
+        conn = None
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor(dictionary=True)
+            user = get_auth_user(cur, self.headers.get("Authorization"))
+            if not user:
+                self._send_json(401, {"ok": False, "error": "Please log in to book tickets"})
+                return
+
+            cur.execute("SELECT * FROM matches WHERE id = %s AND status = 'on_sale'", (match_id,))
+            match = cur.fetchone()
+            if not match:
+                self._send_json(404, {"ok": False, "error": "Match not found or not on sale"})
+                return
+
+            base_price = int(match["base_price"])
+            total_amount = 0
+            prepared_seats = []
+
+            for s in seats:
+                section = str(s.get("section") or "Third").strip()[:10]
+                row_no = int(s.get("row_no") or 1)
+                seat_no = int(s.get("seat_no") or 1)
+                holder_name = str(s.get("holder_name") or user["name"]).strip()[:80] or user["name"]
+                unit_price = int(round(base_price * section_price_multiplier(section)))
+                total_amount += unit_price
+                prepared_seats.append((section, row_no, seat_no, holder_name, unit_price))
+
+            cur.execute(
+                "INSERT INTO orders (user_id, match_id, total_amount, status) VALUES (%s, %s, %s, 'paid')",
+                (user["id"], match_id, total_amount),
+            )
+            order_id = cur.lastrowid
+
+            cur.execute(
+                """
+                INSERT INTO payments (order_id, amount, method, card_holder, card_last4, provider_ref, status)
+                VALUES (%s, %s, 'card', %s, %s, %s, 'succeeded')
+                """,
+                (order_id, total_amount, card_holder, card_last4, f"MOCK-{secrets.token_hex(6).upper()}"),
+            )
+
+            created_tickets = []
+            for section, row_no, seat_no, holder_name, unit_price in prepared_seats:
+                code = f"KT-{secrets.token_hex(3).upper()}"
+                cur.execute(
+                    """
+                    INSERT INTO tickets (code, order_id, match_id, user_id, section, row_no, seat_no, holder_name, price, status)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'Valid')
+                    """,
+                    (code, order_id, match_id, user["id"], section, row_no, seat_no, holder_name, unit_price),
+                )
+                cur.execute(
+                    """
+                    INSERT INTO seat_reservations (match_id, section, row_no, seat_no, status, user_id)
+                    VALUES (%s, %s, %s, %s, 'taken', %s)
+                    ON DUPLICATE KEY UPDATE status = 'taken', user_id = VALUES(user_id), held_until = NULL
+                    """,
+                    (match_id, section, row_no, seat_no, user["id"]),
+                )
+                prefix = section_column_prefix(section)
+                cur.execute(
+                    f"UPDATE matches SET sold = sold + 1, sold_{prefix} = sold_{prefix} + 1 WHERE id = %s",
+                    (match_id,),
+                )
+                created_tickets.append(
+                    {
+                        "code": code,
+                        "order_id": order_id,
+                        "match_id": match_id,
+                        "section": section,
+                        "row_no": row_no,
+                        "seat_no": seat_no,
+                        "holder_name": holder_name,
+                        "price": unit_price,
+                        "status": "Valid",
+                    }
+                )
+
+            conn.commit()
+            cur.close()
+            self._send_json(
+                201,
+                {
+                    "ok": True,
+                    "order_id": order_id,
+                    "total_amount": total_amount,
+                    "tickets": created_tickets,
+                },
+            )
+        except MySQLError as exc:
+            if conn:
+                conn.rollback()
+            if exc.errno == 1062:
+                self._send_json(409, {"ok": False, "error": "One or more selected seats are already taken"})
+            else:
+                self._send_json(500, {"ok": False, "error": str(exc)})
+        except Exception as exc:
+            if conn:
+                conn.rollback()
+            self._send_json(500, {"ok": False, "error": str(exc)})
+        finally:
+            if conn:
+                conn.close()
+
+    def _handle_get_tickets(self):
+        conn = None
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor(dictionary=True)
+            user = get_auth_user(cur, self.headers.get("Authorization"))
+            if not user:
+                self._send_json(401, {"ok": False, "error": "Unauthorized"})
+                return
+
+            cur.execute(
+                """
+                SELECT t.code, t.order_id, t.match_id, t.section, t.row_no, t.seat_no,
+                       t.holder_name, t.price, t.status, t.used_at, t.created_at,
+                       v.home_team, v.away_team, v.venue, v.date_label, v.tournament
+                FROM tickets t
+                JOIN v_matches v ON v.id = t.match_id
+                WHERE t.user_id = %s
+                ORDER BY t.created_at DESC
+                """,
+                (user["id"],),
+            )
+            tickets = cur.fetchall()
+            cur.close()
+            self._send_json(200, {"ok": True, "tickets": tickets})
+        except Exception as exc:
+            self._send_json(500, {"ok": False, "error": str(exc)})
+        finally:
+            if conn:
+                conn.close()
+
+    def _handle_get_single_ticket(self, code: str):
+        conn = None
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor(dictionary=True)
+            cur.execute(
+                """
+                SELECT t.code, t.match_id, t.section, t.row_no, t.seat_no,
+                       t.holder_name, t.price, t.status, t.used_at,
+                       v.home_team, v.away_team, v.venue, v.date_label, v.tournament
+                FROM tickets t
+                JOIN v_matches v ON v.id = t.match_id
+                WHERE t.code = %s
+                """,
+                (code,),
+            )
+            ticket = cur.fetchone()
+            cur.close()
+            if not ticket:
+                self._send_json(404, {"ok": False, "error": "Ticket not found"})
+                return
+            self._send_json(200, {"ok": True, "ticket": ticket})
+        except Exception as exc:
+            self._send_json(500, {"ok": False, "error": str(exc)})
+        finally:
+            if conn:
+                conn.close()
+
+    def _handle_cancel_ticket(self):
+        try:
+            data = self._read_json_body()
+        except Exception:
+            self._send_json(400, {"ok": False, "error": "Invalid JSON"})
+            return
+
+        code = (data.get("code") or "").strip()
+        if not code:
+            self._send_json(400, {"ok": False, "error": "Ticket code is required"})
+            return
+
+        conn = None
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor(dictionary=True)
+            user = get_auth_user(cur, self.headers.get("Authorization"))
+            if not user:
+                self._send_json(401, {"ok": False, "error": "Unauthorized"})
+                return
+
+            cur.execute("SELECT * FROM tickets WHERE code = %s AND user_id = %s", (code, user["id"]))
+            ticket = cur.fetchone()
+            if not ticket:
+                self._send_json(404, {"ok": False, "error": "Ticket not found"})
+                return
+
+            if ticket["status"] != "Valid":
+                self._send_json(400, {"ok": False, "error": f"Cannot cancel ticket with status {ticket['status']}"})
+                return
+
+            cur.execute("UPDATE tickets SET status = 'Cancelled' WHERE code = %s", (code,))
+            cur.execute(
+                "DELETE FROM seat_reservations WHERE match_id = %s AND section = %s AND row_no = %s AND seat_no = %s",
+                (ticket["match_id"], ticket["section"], ticket["row_no"], ticket["seat_no"]),
+            )
+            prefix = section_column_prefix(ticket["section"])
+            cur.execute(
+                f"""
+                UPDATE matches
+                SET sold = GREATEST(0, sold - 1),
+                    sold_{prefix} = GREATEST(0, sold_{prefix} - 1)
+                WHERE id = %s
+                """,
+                (ticket["match_id"],),
+            )
+            conn.commit()
+            cur.close()
+            self._send_json(200, {"ok": True, "code": code, "status": "Cancelled"})
+        except Exception as exc:
+            if conn:
+                conn.rollback()
+            self._send_json(500, {"ok": False, "error": str(exc)})
+        finally:
+            if conn:
+                conn.close()
+
+    def _handle_gate_scan(self, confirm: bool):
+        try:
+            data = self._read_json_body()
+        except Exception:
+            self._send_json(400, {"ok": False, "error": "Invalid JSON"})
+            return
+
+        code = (data.get("code") or data.get("ticket_code") or "").strip().upper()
+        if not code:
+            self._send_json(400, {"ok": False, "error": "Ticket code is required"})
+            return
+
+        conn = None
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor(dictionary=True)
+            scanner = get_auth_user(cur, self.headers.get("Authorization"))
+            scanner_id = scanner["id"] if scanner else None
+
+            cur.execute(
+                """
+                SELECT t.*, v.home_team, v.away_team, v.venue, v.date_label
+                FROM tickets t
+                JOIN v_matches v ON v.id = t.match_id
+                WHERE t.code = %s
+                """,
+                (code,),
+            )
+            ticket = cur.fetchone()
+
+            if not ticket:
+                cur.execute(
+                    "INSERT INTO scan_log (ticket_code, scanned_by, result) VALUES (%s, %s, 'invalid')",
+                    (code, scanner_id),
+                )
+                conn.commit()
+                cur.close()
+                self._send_json(404, {"ok": False, "result": "invalid", "error": "Invalid ticket code"})
+                return
+
+            if ticket["status"] == "Used":
+                cur.execute(
+                    "INSERT INTO scan_log (ticket_code, scanned_by, result) VALUES (%s, %s, 'used')",
+                    (code, scanner_id),
+                )
+                conn.commit()
+                cur.close()
+                self._send_json(
+                    200,
+                    {"ok": False, "result": "used", "error": "Ticket already used", "ticket": ticket},
+                )
+                return
+
+            if ticket["status"] == "Cancelled":
+                cur.execute(
+                    "INSERT INTO scan_log (ticket_code, scanned_by, result) VALUES (%s, %s, 'invalid')",
+                    (code, scanner_id),
+                )
+                conn.commit()
+                cur.close()
+                self._send_json(
+                    200,
+                    {"ok": False, "result": "invalid", "error": "Ticket is cancelled", "ticket": ticket},
+                )
+                return
+
+            if confirm:
+                cur.execute(
+                    "UPDATE tickets SET status = 'Used', used_at = NOW(), used_by = %s WHERE code = %s",
+                    (scanner_id, code),
+                )
+                cur.execute(
+                    "INSERT INTO scan_log (ticket_code, scanned_by, result) VALUES (%s, %s, 'confirmed')",
+                    (code, scanner_id),
+                )
+                conn.commit()
+                ticket["status"] = "Used"
+                cur.close()
+                self._send_json(200, {"ok": True, "result": "confirmed", "ticket": ticket})
+            else:
+                cur.execute(
+                    "INSERT INTO scan_log (ticket_code, scanned_by, result) VALUES (%s, %s, 'valid')",
+                    (code, scanner_id),
+                )
+                conn.commit()
+                cur.close()
+                self._send_json(200, {"ok": True, "result": "valid", "ticket": ticket})
+        except Exception as exc:
+            if conn:
+                conn.rollback()
+            self._send_json(500, {"ok": False, "error": str(exc)})
+        finally:
+            if conn:
+                conn.close()
+
+
+def main():
+    port = int(os.environ.get("PORT", "8080"))
+    server = ThreadingHTTPServer(("0.0.0.0", port), KickTicketHandler)
+    print(f"Kick Ticket server running on http://0.0.0.0:{port}", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
 
 
 if __name__ == "__main__":
-    s = ThreadingHTTPServer((HOST, PORT), Handler)
-    print(f"Kick Ticket (MySQL: {MYSQL_DB}) running on http://{HOST}:{PORT}")
-    s.serve_forever()
+    main()
