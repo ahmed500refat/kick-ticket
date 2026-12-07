@@ -170,6 +170,92 @@ function filterActiveMatches(list) {
   return (Array.isArray(list) ? list : []).filter(m => !isMatchExpired(m));
 }
 
+function normalizeServerMatch(m) {
+  const home = m.homeTeam || m.home_team || '';
+  const away = m.awayTeam || m.away_team || '';
+  const basePrice = Number(m.basePrice ?? m.base_price ?? 75) || 75;
+  const capacity = Number(m.capacity) || 10000;
+  const sold = Number(m.sold) || 0;
+  const dateLabel = m.dateLabel || m.date_label || '';
+  const venue = m.venue || '';
+  const tournament = m.tournament || 'Egyptian Premier League';
+
+  const firstSold = Number(m.sold_first ?? m.tiers?.FIRST?.sold ?? 0) || 0;
+  const secondSold = Number(m.sold_second ?? m.tiers?.SECOND?.sold ?? 0) || 0;
+  const thirdSold = Number(m.sold_third ?? m.tiers?.THIRD?.sold ?? 0) || 0;
+
+  return {
+    id: String(m.id),
+    homeTeam: home,
+    awayTeam: away,
+    tournament,
+    dateLabel,
+    venue,
+    basePrice,
+    capacity,
+    sold,
+    tiers: {
+      FIRST: {
+        label: 'First Class',
+        price: Number(m.tiers?.FIRST?.price ?? Math.round(basePrice * 2)) || 200,
+        capacity: Number(m.tiers?.FIRST?.capacity ?? 2000) || 2000,
+        sold: firstSold,
+        rows: 100,
+        cols: 20
+      },
+      SECOND: {
+        label: 'Second Class',
+        price: Number(m.tiers?.SECOND?.price ?? Math.round(basePrice * 1.5)) || 100,
+        capacity: Number(m.tiers?.SECOND?.capacity ?? 3000) || 3000,
+        sold: secondSold,
+        rows: 120,
+        cols: 25
+      },
+      THIRD: {
+        label: 'Third Class',
+        price: Number(m.tiers?.THIRD?.price ?? basePrice) || 75,
+        capacity: Number(m.tiers?.THIRD?.capacity ?? 5000) || 5000,
+        sold: thirdSold,
+        rows: 200,
+        cols: 25
+      }
+    },
+    takenSeats: Array.isArray(m.takenSeats) ? m.takenSeats : [],
+    heldSeats: Array.isArray(m.heldSeats) ? m.heldSeats : []
+  };
+}
+
+function normalizeServerTicket(rawTicket, fallbackMatch, fallbackUser, fallbackCardHolder) {
+  const secRaw = String(rawTicket.section || 'FIRST').trim().toUpperCase();
+  const secKey = secRaw.startsWith('1') || secRaw.includes('FIRST') ? 'FIRST'
+    : secRaw.startsWith('2') || secRaw.includes('SECOND') ? 'SECOND'
+    : secRaw.startsWith('3') || secRaw.includes('THIRD') ? 'THIRD' : secRaw;
+
+  const seatObj = parseSeat(
+    rawTicket.seat ||
+    `Section ${secKey}, Row ${rawTicket.row_no || 1}, Seat ${rawTicket.seat_no || 1}`
+  );
+  const home = rawTicket.home_team || fallbackMatch?.homeTeam || '';
+  const away = rawTicket.away_team || fallbackMatch?.awayTeam || '';
+  const matchTitle = rawTicket.matchTitle || (home && away ? `${home} vs ${away}` : 'Match Ticket');
+  const tName = rawTicket.tournament || fallbackMatch?.tournament || '';
+  const dLabel = rawTicket.date_label || fallbackMatch?.dateLabel || '';
+  const details = rawTicket.details || ([tName, dLabel].filter(Boolean).join(' · ') || 'Kick Ticket');
+
+  return {
+    code: rawTicket.code,
+    matchId: String(rawTicket.match_id || rawTicket.matchId || fallbackMatch?.id || ''),
+    matchTitle,
+    details,
+    venue: rawTicket.venue || fallbackMatch?.venue || '',
+    seat: seatObj.label,
+    seatDisplay: formatSeatDisplay(seatObj),
+    holderName: rawTicket.holder_name || rawTicket.holderName || fallbackCardHolder || fallbackUser?.name || 'Fan',
+    price: Number(rawTicket.price ?? getSeatPrice(seatObj.label, fallbackMatch?.basePrice || 75)),
+    status: rawTicket.status || 'Valid'
+  };
+}
+
 function injectMobilePolishStyles() {
   if (document.getElementById('kt-mobile-polish-style')) return;
   const style = document.createElement('style');
@@ -354,7 +440,7 @@ async function apiRequest(endpoint, options = {}) {
   const response = await fetch(`${API_CONFIG.baseUrl}${endpoint}`, { ...options, headers });
   if (!response.ok) {
     const err = await response.json().catch(() => ({}));
-    const e = new Error(err.message || `HTTP ${response.status}`);
+    const e = new Error(err.error || err.message || `HTTP ${response.status}`);
     e.status = response.status;
     throw e;
   }
@@ -368,21 +454,25 @@ async function syncFromServer() {
   }
   try {
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 3000);
-    const matches = await apiRequest('/matches', { signal: ctl.signal });
+    const timer = setTimeout(() => ctl.abort(), 3500);
+    const data = await apiRequest('/matches', { signal: ctl.signal });
     clearTimeout(timer);
-    if (!Array.isArray(matches)) throw new Error('bad response');
+    const rawMatches = Array.isArray(data) ? data : (Array.isArray(data?.matches) ? data.matches : null);
+    if (!rawMatches) throw new Error('bad response');
     SERVER_ONLINE = true;
-    saveMatches(filterActiveMatches(matches));
+    saveMatches(filterActiveMatches(rawMatches.map(normalizeServerMatch)));
   } catch (_) {
     SERVER_ONLINE = false;
     return;
   }
   if (!isGateStaffUser() && !isAdminUser()) {
     try {
-      const srvTickets = await apiRequest('/tickets/mine');
-      if (Array.isArray(srvTickets) && srvTickets.length) {
-        saveTickets(srvTickets);
+      const srvData = await apiRequest('/tickets');
+      const rawList = Array.isArray(srvData) ? srvData : (Array.isArray(srvData?.tickets) ? srvData.tickets : null);
+      if (Array.isArray(rawList)) {
+        const user = getCurrentUser();
+        const normalized = rawList.map(t => normalizeServerTicket(t, null, user, null));
+        saveTickets(normalized);
       }
     } catch (_) {}
   }
@@ -424,7 +514,7 @@ function getTickets() {
     const raw = localStorage.getItem('kickTicketUserTickets');
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length) return parsed;
+      if (Array.isArray(parsed)) return parsed;
     }
   } catch (_) {}
   localStorage.setItem('kickTicketUserTickets', JSON.stringify(DEFAULT_TICKETS));
@@ -452,7 +542,7 @@ function formatSeatDisplay(seatObj) {
 function getSelectedMatch() {
   const matches = getMatches();
   const id = localStorage.getItem('selectedMatch') || matches[0]?.id;
-  return matches.find(m => m.id === id) || matches[0];
+  return matches.find(m => String(m.id) === String(id)) || matches[0];
 }
 
 function openUpdateProfileModal(onSaved) {
@@ -540,9 +630,9 @@ function openUpdateProfileModal(onSaved) {
       phone: updatedPhone
     };
 
-    if (SERVER_ONLINE && !isAdminUser(user) && !isGateStaffUser(user)) {
+    if (!isAdminUser(user) && !isGateStaffUser(user)) {
       try {
-        const res = await apiRequest('/auth/profile', {
+        const res = await apiRequest('/profile', {
           method: 'PUT',
           body: JSON.stringify({
             email: user.email,
@@ -878,6 +968,9 @@ function initAuthPage() {
         body: JSON.stringify({ name, email, phone, password })
       });
       localStorage.removeItem('gateSession');
+      if (res.token) {
+        localStorage.setItem('authToken', res.token);
+      }
       localStorage.setItem('currentUser', JSON.stringify({
         ...(res.user || { name, email, phone }),
         isAdmin: false,
@@ -1131,16 +1224,6 @@ function initSeatsPage() {
     continueBtn.addEventListener('click', async () => {
       const label = localStorage.getItem('selectedSeat');
       if (!label) return;
-      if (SERVER_ONLINE) {
-        try {
-          await apiRequest(`/matches/${encodeURIComponent(match.id)}/hold`, { method: 'POST', body: JSON.stringify({ seat: label }) });
-        } catch (e) {
-          if (out) out.textContent = e.message;
-          renderSeatsForRow();
-          localStorage.removeItem('selectedSeat');
-          return;
-        }
-      }
       window.location.href = 'checkout.html';
     });
   }
@@ -1189,7 +1272,7 @@ function initCheckoutPage() {
       const digits = (document.getElementById('cn')?.value || '').replace(/\D/g, '');
       payBtn.disabled = true;
       try {
-        const ticket = await apiRequest('/orders', {
+        const res = await apiRequest('/orders', {
           method: 'POST',
           body: JSON.stringify({
             matchId: match.id,
@@ -1199,13 +1282,18 @@ function initCheckoutPage() {
             userEmail: user?.email || ''
           })
         });
-        saveTickets([ticket, ...getTickets().filter(t => t.code !== ticket.code)]);
-        localStorage.setItem('activeTicketCode', ticket.code);
+        const firstSrvTicket = Array.isArray(res?.tickets) ? res.tickets[0] : (res?.ticket || res);
+        if (!firstSrvTicket?.code) {
+          throw new Error('لم يتم استلام كود التذكرة من السيرفر');
+        }
+        const savedTicket = normalizeServerTicket(firstSrvTicket, match, user, cardHolder);
+        saveTickets([savedTicket, ...getTickets().filter(t => t.code !== savedTicket.code)]);
+        localStorage.setItem('activeTicketCode', savedTicket.code);
         window.location.href = 'ticket.html';
         return;
       } catch (e) {
         payBtn.disabled = false;
-        alert(e.message);
+        alert(e.message || 'تعذر إتمام الحجز على السيرفر');
         if (e.status === 409) window.location.href = 'seats.html';
         return;
       }
@@ -1222,7 +1310,7 @@ function initCheckoutPage() {
     localStorage.setItem('activeTicketCode', code);
 
     const matches = getMatches();
-    const idx = matches.findIndex(m => m.id === match.id);
+    const idx = matches.findIndex(m => String(m.id) === String(match.id));
     if (idx !== -1) {
       matches[idx].sold = (Number(matches[idx].sold) || 0) + 1;
       if (matches[idx].tiers?.[seatObj.section]) matches[idx].tiers[seatObj.section].sold = (Number(matches[idx].tiers[seatObj.section].sold) || 0) + 1;
@@ -1310,7 +1398,7 @@ function initGatePage() {
   let matchedTicket = null;
   const matches = getMatches();
   const savedMatchId = localStorage.getItem('gateSelectedMatchId');
-  let selectedMatchFilter = savedMatchId ? (matches.find(x => x.id === savedMatchId) || null) : null;
+  let selectedMatchFilter = savedMatchId ? (matches.find(x => String(x.id) === String(savedMatchId)) || null) : null;
   if (savedMatchId) localStorage.removeItem('gateSelectedMatchId');
 
   let cameraStream = null;
@@ -1365,7 +1453,7 @@ function initGatePage() {
     });
     matchesPanel.querySelectorAll('[data-gate-verify-match]').forEach(b => {
       b.addEventListener('click', () => {
-        const mObj = matches.find(x => x.id === b.dataset.gateVerifyMatch);
+        const mObj = matches.find(x => String(x.id) === String(b.dataset.gateVerifyMatch));
         selectedMatchFilter = mObj || null;
         if (mObj) {
           const pair = `${getTeamCode(mObj.homeTeam)} vs ${getTeamCode(mObj.awayTeam)}`;
@@ -1445,8 +1533,10 @@ function initGatePage() {
 
     if (SERVER_ONLINE) {
       try {
-        const res = await apiRequest('/gate/validate', { method: 'POST', body: JSON.stringify({ code }) });
-        matchedTicket = res.found ? res.ticket : null;
+        const res = await apiRequest('/gate/scan', { method: 'POST', body: JSON.stringify({ code }) });
+        if (res && res.ticket) {
+          matchedTicket = normalizeServerTicket(res.ticket, null, null, null);
+        }
       } catch (_) {}
     }
     if (!matchedTicket) {
@@ -1458,7 +1548,7 @@ function initGatePage() {
       showMessage('Invalid', 'Ticket not found', 'Check the QR or ticket code and try again');
       return;
     }
-    if (selectedMatchFilter && matchedTicket.matchId && matchedTicket.matchId !== selectedMatchFilter.id) {
+    if (selectedMatchFilter && matchedTicket.matchId && String(matchedTicket.matchId) !== String(selectedMatchFilter.id)) {
       const mName = `${getTeamCode(selectedMatchFilter.homeTeam)} vs ${getTeamCode(selectedMatchFilter.awayTeam)}`;
       showMessage('Wrong match', 'Ticket belongs to another match', `Selected match: ${mName}`);
       return;
@@ -1632,10 +1722,12 @@ function initAdminPage() {
         if (SERVER_ONLINE) {
           try {
             await apiRequest(`/admin/matches/${encodeURIComponent(mid)}`, { method: 'DELETE' });
-            saveMatches(await apiRequest('/matches'));
+            const fresh = await apiRequest('/matches');
+            const list = Array.isArray(fresh) ? fresh : (fresh?.matches || []);
+            saveMatches(list.map(normalizeServerMatch));
           } catch (_) {}
         } else {
-          saveMatches(getMatches().filter(x => x.id !== mid));
+          saveMatches(getMatches().filter(x => String(x.id) !== String(mid)));
         }
         renderAdmin();
       });
@@ -1649,7 +1741,7 @@ function initAdminPage() {
 
   const openModal = (matchId = '') => {
     if (!modal || !form) return;
-    const existing = getMatches().find(m => m.id === matchId);
+    const existing = getMatches().find(m => String(m.id) === String(matchId));
     document.getElementById('match-modal-title').textContent = existing ? 'Edit match' : 'Add match';
     document.getElementById('m-id').value = existing ? existing.id : '';
     document.getElementById('m-home').value = existing ? existing.homeTeam : '';
@@ -1684,12 +1776,14 @@ function initAdminPage() {
       if (SERVER_ONLINE) {
         try {
           await apiRequest(id ? `/admin/matches/${encodeURIComponent(id)}` : '/admin/matches', { method: id ? 'PUT' : 'POST', body: JSON.stringify(payload) });
-          saveMatches(await apiRequest('/matches'));
+          const fresh = await apiRequest('/matches');
+          const list = Array.isArray(fresh) ? fresh : (fresh?.matches || []);
+          saveMatches(list.map(normalizeServerMatch));
         } catch (err) { alert(err.message); return; }
       } else {
         const matches = getMatches();
         if (id) {
-          const idx = matches.findIndex(m => m.id === id);
+          const idx = matches.findIndex(m => String(m.id) === String(id));
           if (idx !== -1) matches[idx] = { ...matches[idx], ...payload };
         } else {
           matches.unshift({
@@ -1745,6 +1839,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   await syncFromServer();
   updateNavbarAuth();
   if (document.getElementById('matches-grid')) initMatchesPage();
+  if (document.getElementById('my-tickets-list')) initMyTicketsPage();
+  if (document.getElementById('ticket-qr')) initTicketPage();
   if (document.getElementById('admin-matches-section')) initAdminPage();
   startAutoExpiryWatcher();
 });
