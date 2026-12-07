@@ -230,6 +230,9 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         if path == "/api/auth/forgot-password":
             self._handle_forgot_password()
             return
+        if path == "/api/auth/reset-password":
+            self._handle_reset_password()
+            return
         if path == "/api/orders":
             self._handle_create_order()
             return
@@ -481,136 +484,128 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                     conn.close()
         self._send_json(200, {"ok": True})
 
-   # تأكد من وجود جدول otp_codes في قاعدة بيانات Aiven:
-# CREATE TABLE IF NOT EXISTS otp_codes (
-#   email VARCHAR(190) PRIMARY KEY,
-#   code_hash VARCHAR(64) NOT NULL,
-#   expires_at DATETIME NOT NULL
-# );
+    def _handle_forgot_password(self):
+        try:
+            data = self._read_json_body()
+        except Exception:
+            self._send_json(400, {"ok": False, "error": "Invalid JSON", "message": "Invalid JSON"})
+            return
 
-def _handle_forgot_password(self):
-    try:
-        data = self._read_json_body()
-    except Exception:
-        self._send_json(400, {"ok": False, "error": "Invalid JSON", "message": "Invalid JSON"})
-        return
+        email = (data.get("email") or "").strip().lower()
+        if not email:
+            self._send_json(400, {"ok": False, "error": "Email is required", "message": "أدخل الجيميل أولاً"})
+            return
 
-    email = (data.get("email") or "").strip().lower()
-    if not email:
-        self._send_json(400, {"ok": False, "error": "Email is required", "message": "أدخل الجيميل أولاً"})
-        return
-
-    conn = None
-    try:
-        conn = get_db_connection()
-        cur = conn.cursor()
-        cur.execute(
-            """
-            CREATE TABLE IF NOT EXISTS otp_codes (
-              email VARCHAR(190) PRIMARY KEY,
-              code_hash VARCHAR(64) NOT NULL,
-              expires_at DATETIME NOT NULL
+        conn = None
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor()
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS otp_codes (
+                  email VARCHAR(190) PRIMARY KEY,
+                  code_hash VARCHAR(64) NOT NULL,
+                  expires_at DATETIME NOT NULL
+                )
+                """
             )
-            """
-        )
-        otp_code = f"{secrets.randbelow(900000) + 100000:06d}"
-        expires = datetime.utcnow() + timedelta(minutes=3)
-        cur.execute(
-            """
-            INSERT INTO otp_codes (email, code_hash, expires_at)
-            VALUES (%s, %s, %s)
-            ON DUPLICATE KEY UPDATE code_hash = VALUES(code_hash), expires_at = VALUES(expires_at)
-            """,
-            (email, hash_token(otp_code), expires.strftime("%Y-%m-%d %H:%M:%S")),
-        )
-        conn.commit()
-        cur.close()
+            otp_code = f"{secrets.randbelow(900000) + 100000:06d}"
+            expires = datetime.utcnow() + timedelta(minutes=3)
+            cur.execute(
+                """
+                INSERT INTO otp_codes (email, code_hash, expires_at)
+                VALUES (%s, %s, %s)
+                ON DUPLICATE KEY UPDATE code_hash = VALUES(code_hash), expires_at = VALUES(expires_at)
+                """,
+                (email, hash_token(otp_code), expires.strftime("%Y-%m-%d %H:%M:%S")),
+            )
+            conn.commit()
+            cur.close()
 
-        sent, info = send_email_smtp(
-            email,
-            "Kick Ticket - Verification Code (OTP)",
-            f"رمز التحقق الخاص بك هو: {otp_code}\nصالح لمدة 3 دقائق فقط.",
-        )
-        print(f"[OTP] to={email} sent={sent} info={info}", flush=True)
+            sent, info = send_email_smtp(
+                email,
+                "Kick Ticket - Verification Code (OTP)",
+                f"رمز التحقق الخاص بك هو: {otp_code}\nصالح لمدة 3 دقائق فقط.",
+            )
+            print(f"[OTP] to={email} sent={sent} info={info}", flush=True)
 
-        if not sent:
+            if not sent:
+                self._send_json(
+                    500,
+                    {
+                        "ok": False,
+                        "email_sent": False,
+                        "error": info,
+                        "message": f"تعذر إرسال الإيميل ({info}) — راجع إعدادات SMTP في Railway",
+                    },
+                )
+                return
+
             self._send_json(
-                500,
+                200,
                 {
-                    "ok": False,
-                    "email_sent": False,
-                    "error": info,
-                    "message": f"تعذر إرسال الإيميل ({info}) — راجع إعدادات SMTP في Railway",
+                    "ok": True,
+                    "email_sent": True,
+                    "email": email,
+                    "message": "تم إرسال رمز التحقق إلى الجيميل",
                 },
             )
+        except Exception as exc:
+            if conn:
+                conn.rollback()
+            print(f"[FORGOT ERROR] {exc}", flush=True)
+            self._send_json(500, {"ok": False, "error": str(exc), "message": str(exc)})
+        finally:
+            if conn:
+                conn.close()
+
+    def _handle_reset_password(self):
+        try:
+            data = self._read_json_body()
+        except Exception:
+            self._send_json(400, {"ok": False, "error": "Invalid JSON", "message": "Invalid JSON"})
             return
 
-        self._send_json(
-            200,
-            {
-                "ok": True,
-                "email_sent": True,
-                "email": email,
-                "message": "تم إرسال رمز التحقق إلى الجيميل",
-            },
-        )
-    except Exception as exc:
-        if conn:
-            conn.rollback()
-        print(f"[FORGOT ERROR] {exc}", flush=True)
-        self._send_json(500, {"ok": False, "error": str(exc), "message": str(exc)})
-    finally:
-        if conn:
-            conn.close()
+        email = (data.get("email") or "").strip().lower()
+        otp = (data.get("otp") or "").strip()
+        new_password = data.get("newPassword") or ""
 
-
-def _handle_reset_password(self):
-    try:
-        data = self._read_json_body()
-    except Exception:
-        self._send_json(400, {"ok": False, "error": "Invalid JSON", "message": "Invalid JSON"})
-        return
-
-    email = (data.get("email") or "").strip().lower()
-    otp = (data.get("otp") or "").strip()
-    new_password = data.get("newPassword") or ""
-
-    if not email or not otp or len(new_password) < 4:
-        self._send_json(400, {"ok": False, "error": "Missing fields", "message": "أدخل الإيميل والرمز وكلمة المرور الجديدة"})
-        return
-
-    conn = None
-    try:
-        conn = get_db_connection()
-        cur = conn.cursor()
-        cur.execute(
-            "SELECT code_hash FROM otp_codes WHERE email = %s AND expires_at > NOW()",
-            (email,),
-        )
-        row = cur.fetchone()
-        if not row or not hmac.compare_digest(row[0], hash_token(otp)):
-            self._send_json(400, {"ok": False, "error": "Invalid or expired OTP", "message": "رمز التحقق غير صحيح أو منتهي الصلاحية"})
+        if not email or not otp or len(new_password) < 4:
+            self._send_json(400, {"ok": False, "error": "Missing fields", "message": "أدخل الإيميل والرمز وكلمة المرور الجديدة"})
             return
 
-        cur.execute("SELECT id FROM users WHERE LOWER(email) = LOWER(%s)", (email,))
-        u_row = cur.fetchone()
-        if u_row:
+        conn = None
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor()
             cur.execute(
-                "UPDATE users SET password_hash = %s WHERE id = %s",
-                (hash_password(new_password), u_row[0]),
+                "SELECT code_hash FROM otp_codes WHERE email = %s AND expires_at > NOW()",
+                (email,),
             )
-        cur.execute("DELETE FROM otp_codes WHERE email = %s", (email,))
-        conn.commit()
-        cur.close()
-        self._send_json(200, {"ok": True, "message": "تم تحديث كلمة المرور بنجاح"})
-    except Exception as exc:
-        if conn:
-            conn.rollback()
-        print(f"[RESET ERROR] {exc}", flush=True)
-        self._send_json(500, {"ok": False, "error": str(exc), "message": str(exc)})
-    finally:
-        if conn:
-            conn.close()
+            row = cur.fetchone()
+            if not row or not hmac.compare_digest(row[0], hash_token(otp)):
+                self._send_json(400, {"ok": False, "error": "Invalid or expired OTP", "message": "رمز التحقق غير صحيح أو منتهي الصلاحية"})
+                return
+
+            cur.execute("SELECT id FROM users WHERE LOWER(email) = LOWER(%s)", (email,))
+            u_row = cur.fetchone()
+            if u_row:
+                cur.execute(
+                    "UPDATE users SET password_hash = %s WHERE id = %s",
+                    (hash_password(new_password), u_row[0]),
+                )
+            cur.execute("DELETE FROM otp_codes WHERE email = %s", (email,))
+            conn.commit()
+            cur.close()
+            self._send_json(200, {"ok": True, "message": "تم تحديث كلمة المرور بنجاح"})
+        except Exception as exc:
+            if conn:
+                conn.rollback()
+            print(f"[RESET ERROR] {exc}", flush=True)
+            self._send_json(500, {"ok": False, "error": str(exc), "message": str(exc)})
+        finally:
+            if conn:
+                conn.close()
 
     def _handle_update_profile(self):
         try:
