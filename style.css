@@ -1,84 +1,79 @@
-:root{--bg:#0B1F3A;--card:#14305A;--line:#3B5A8A;--text:#F4F7FB;--muted:#A9B8CC;--accent:#2EE59D;--on-accent:#04210F;--amber:#FFB020;--taken:#3B4A63;--danger:#EF4444}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,Arial,sans-serif;line-height:1.5}
-a{color:inherit;text-decoration:none}
-.nav{display:flex;align-items:center;gap:32px;padding:20px 48px;border-bottom:1px solid var(--line);flex-wrap:wrap}
-.nav .logo{font-weight:800;font-size:20px;color:var(--accent);margin-right:auto;order:0}
-.nav a{order:1}
-.nav a#admin-nav-link,.nav a[href="admin.html"]{order:2}
-.nav a[href="gate.html"]{order:3}
-.nav a:hover,.nav a[aria-current]{color:var(--accent)}
-main{max-width:1200px;margin:0 auto;padding:40px 32px;display:flex;flex-direction:column;gap:24px}
-h1{font-size:34px;margin:0}
-h2{font-size:18px;margin:0}
-.card{background:var(--card);border-radius:16px;padding:20px;display:flex;flex-direction:column;gap:10px}
-.muted{color:var(--muted);font-size:14px}
-.btn{display:inline-flex;align-items:center;justify-content:center;background:var(--accent);color:var(--on-accent);border:0;border-radius:12px;min-height:48px;padding:0 24px;font:800 16px Inter,Arial,sans-serif;cursor:pointer;transition:opacity .15s}
-.btn:hover{opacity:.92}
-.btn:disabled{opacity:.5;cursor:not-allowed}
-.btn.alt{background:var(--card);color:var(--text);border:1px solid var(--line)}
-.btn.sm{min-height:40px;padding:0 16px;font-size:14px}
-:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
-input,select{height:48px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--text);padding:0 14px;font:400 15px Inter,Arial,sans-serif;width:100%}
-label{color:var(--muted);font-size:14px}
-.grid3{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:24px}
-.two{display:grid;grid-template-columns:2fr 1fr;gap:24px;align-items:start}
-.two.even{grid-template-columns:1fr 1fr}
-@media(max-width:800px){.two,.two.even{grid-template-columns:1fr}.nav{padding:16px 20px;gap:16px}main{padding:24px 16px}}
-.filters{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
-.filters input{max-width:380px}
-.pill{padding:10px 18px;border-radius:99px;background:var(--card);color:var(--muted);font-size:14px;border:0;cursor:pointer}
-.pill[aria-pressed=true]{background:var(--accent);color:var(--on-accent);font-weight:600}
-.teams{display:flex;justify-content:space-between;align-items:center;gap:10px;font-weight:800;font-size:20px}
-.team-code{letter-spacing:.5px;white-space:nowrap}
-.vs-inline{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;vertical-align:middle}
-.row{display:flex;justify-content:space-between;align-items:center;gap:16px}
-.pitch{text-align:center;font-weight:800;letter-spacing:6px;padding:12px;background:var(--bg);border-radius:10px;margin-bottom:10px}
-.seats{display:flex;flex-direction:column;gap:8px;align-items:center;overflow-x:auto}
-.seat-row{display:flex;gap:8px}
-.seat{width:32px;height:32px;border-radius:7px;border:2px solid var(--accent);background:transparent;cursor:pointer;padding:0}
-.seat.taken{background:var(--taken);border-color:var(--taken);cursor:not-allowed}
-.seat.held{background:var(--amber);border-color:var(--amber);cursor:not-allowed}
-.seat.selected{background:var(--accent)}
-.legend{display:flex;gap:20px;justify-content:center;flex-wrap:wrap}
-.chip{padding:4px 12px;border-radius:99px;font-size:13px;font-weight:600;align-self:flex-start}
-.chip.ok{background:#0F4D36;color:#7DF2C3}
-.chip.used{background:var(--taken);color:#D5DDEA}
-.chip.bad{background:#4C1D24;color:#FCA5A5}
-.warn{background:#3A2A06;color:#FFD27A;font-weight:600;border-radius:16px;padding:20px}
-.table{display:grid;grid-template-columns:2fr 1.2fr 1.6fr 1fr 1fr 80px;gap:12px;align-items:center;padding:14px 0;border-bottom:1px solid var(--line);font-size:15px}
-.table.head{color:var(--muted);font-size:14px}
-.ticket-box{display:flex;gap:48px;align-items:center;flex-wrap:wrap;padding:32px}
-.qr{background:#fff;border-radius:12px;padding:12px;display:inline-flex;align-items:center;justify-content:center}
-.auth{max-width:440px;margin:40px auto 0;width:100%}
-.tabs{display:flex}
-.tabs button{flex:1;padding:10px;background:none;border:0;border-bottom:3px solid transparent;color:var(--muted);font:600 16px Inter,Arial,sans-serif;cursor:pointer}
-.tabs button[aria-selected=true]{color:var(--text);border-color:var(--accent)}
-.scan{width:280px;height:280px;max-width:100%;border:3px dashed var(--accent);border-radius:16px;display:flex;align-items:center;justify-content:center;text-align:center;padding:16px}
-.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:24px}
-.stats b{font-size:30px}
-.stat-card{min-height:150px;justify-content:center;border-top:3px solid var(--accent)}
-.stat-card b{color:var(--text);line-height:1.1}
-.stat-note{color:var(--muted);font-size:13px}
-.sales-overview{gap:18px}
-.sales-overview>.row{align-items:flex-start}
-.sales-bars{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 24px}
-.sales-bar{display:flex;flex-direction:column;gap:8px}
-.bar-label{display:flex;justify-content:space-between;gap:12px;font-size:14px}
-.bar-label b{color:var(--accent)}
-.bar-track{height:9px;border-radius:99px;background:var(--bg);overflow:hidden}
-.bar-track span{display:block;height:100%;border-radius:99px;background:var(--accent)}
-.modal-backdrop{position:fixed;inset:0;z-index:1100;background:rgba(11,31,58,.75);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:16px}
-.modal-card{width:min(480px,95vw);gap:14px}
-.profile-menu-wrap{order:99;position:relative;display:inline-flex;align-items:center}
-.profile-avatar-btn{width:40px;height:40px;border-radius:50%;border:2px solid var(--accent);background:var(--card);color:var(--accent);font:800 14px Inter,Arial,sans-serif;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;letter-spacing:.5px;transition:background .15s,color .15s}
-.profile-avatar-btn:hover,.profile-avatar-btn[aria-expanded="true"]{background:var(--accent);color:var(--on-accent)}
-.profile-dropdown{position:absolute;top:calc(100% + 10px);right:0;min-width:220px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:6px;z-index:1200;box-shadow:0 12px 28px rgba(0,0,0,.35)}
-.profile-meta{padding:6px 10px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:2px}
-.profile-meta b{font-size:14px;color:var(--text)}
-.profile-meta span{font-size:12px;color:var(--muted);word-break:break-all}
-.profile-item{background:transparent;border:0;color:var(--text);text-align:left;padding:9px 10px;border-radius:9px;font:600 14px Inter,Arial,sans-serif;cursor:pointer;display:flex;align-items:center;justify-content:space-between}
-.profile-item:hover{background:rgba(255,255,255,.07)}
-.profile-item.danger{color:#FCA5A5}
-@media(max-width:800px){.table{grid-template-columns:1fr 1fr}.table.head{display:none}.sales-bars{grid-template-columns:1fr}.sales-overview>.row{gap:12px}}
-[hidden]{display:none!important}
+/* ===== Mobile Fix for Stadium Layout & Ticket Numbers (Append at end of style.css) ===== */
+@media (max-width: 768px) {
+  html, body {
+    max-width: 100%;
+    overflow-x: hidden;
+  }
+
+  /* حاوية الملعب والدرجات */
+  .stadium-wrapper,
+  .stadium-container,
+  .pitch-wrapper,
+  .pitch-box,
+  .seat-map-wrapper,
+  .seat-map,
+  .tiers-grid,
+  .sections-grid,
+  [class*="stadium"],
+  [class*="pitch"],
+  [class*="seat-map"] {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow-x: auto !important;
+    overflow-y: visible !important;
+    -webkit-overflow-scrolling: touch;
+    box-sizing: border-box !important;
+  }
+
+  /* إبراز وضوح الدرجات والمقاعد وعدم تكدسها */
+  [class*="tier"],
+  [class*="section"],
+  [class*="stand"],
+  [class*="seat"] {
+    flex-shrink: 0;
+    box-sizing: border-box !important;
+  }
+
+  [class*="seat"] {
+    min-width: 28px;
+    min-height: 28px;
+    font-size: 11px !important;
+    line-height: 1.1 !important;
+  }
+
+  /* منع قصّ نصوص وأرقام التذاكر */
+  .ticket,
+  .ticket-card,
+  .ticket-item,
+  .ticket-details,
+  .ticket-meta,
+  .ticket-code,
+  .ticket-number,
+  [class*="ticket"] {
+    max-width: 100% !important;
+    height: auto !important;
+    min-height: fit-content !important;
+    max-height: none !important;
+    overflow: visible !important;
+    white-space: normal !important;
+    word-break: break-word !important;
+    overflow-wrap: anywhere !important;
+    text-overflow: clip !important;
+    flex-wrap: wrap !important;
+    box-sizing: border-box !important;
+  }
+
+  .ticket-code,
+  .ticket-number,
+  [class*="code"],
+  [class*="number"],
+  [class*="price"] {
+    font-variant-numeric: tabular-nums;
+    display: inline-block !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+  }
+}
