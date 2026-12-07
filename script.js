@@ -1748,9 +1748,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (document.getElementById('admin-matches-section')) initAdminPage();
   startAutoExpiryWatcher();
 });
-/* ===== Mobile Zoom Controller (- / Reset / +) ===== */
-(function () {
-  const MIN_ZOOM = 0.55;
+st MIN_ZOOM = 0.55;
   const MAX_ZOOM = 1.15;
   const STEP_ZOOM = 0.08;
   let currentZoom = 0.82;
@@ -1765,17 +1763,55 @@ document.addEventListener('DOMContentLoaded', async () => {
     );
   }
 
+  /* ===== Centered Mobile Zoom + Free Left/Right Scroll ===== */
+(function () {
+  const MIN_ZOOM = 0.5;
+  const MAX_ZOOM = 1.25;
+  const STEP_ZOOM = 0.08;
+  let currentZoom = 0.85;
+
+  function getZoomTarget() {
+    return (
+      document.querySelector(".book-zoom-target") ||
+      document.querySelector(".booking-container") ||
+      document.querySelector(".booking-page") ||
+      document.querySelector("main") ||
+      document.body
+    );
+  }
+
+  function ensurePanWrapper(target) {
+    if (!target || target === document.body) return null;
+    if (target.parentElement && target.parentElement.classList.contains("mobile-pan-wrap")) {
+      return target.parentElement;
+    }
+    const wrap = document.createElement("div");
+    wrap.className = "mobile-pan-wrap";
+    target.parentNode.insertBefore(wrap, target);
+    wrap.appendChild(target);
+    target.classList.add("book-zoom-target");
+    return wrap;
+  }
+
   function applyZoom(val) {
     currentZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Number(val.toFixed(2))));
     const target = getZoomTarget();
+    const wrap = ensurePanWrapper(target);
+
     if (target) {
-      target.style.setProperty("--mobile-zoom", currentZoom);
-      target.style.transform = window.innerWidth <= 600 ? `scale(${currentZoom})` : "";
-      target.style.transformOrigin = "top center";
-      target.style.width = window.innerWidth <= 600 ? `${(100 / currentZoom).toFixed(1)}%` : "";
-      target.style.marginLeft = "auto";
-      target.style.marginRight = "auto";
+      target.style.transform = "none";
+      target.style.setProperty("--mobile-zoom", String(currentZoom));
+      target.style.zoom = window.innerWidth <= 768 ? String(currentZoom) : "";
     }
+
+    if (wrap && window.innerWidth <= 768) {
+      requestAnimationFrame(() => {
+        if (wrap.scrollWidth > wrap.clientWidth) {
+          wrap.scrollLeft = (wrap.scrollWidth - wrap.clientWidth) / 2;
+        }
+      });
+    }
+
     const label = document.getElementById("mobileZoomLabel");
     if (label) {
       label.textContent = `${Math.round(currentZoom * 100)}%`;
@@ -1783,14 +1819,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function initZoomBar() {
-    if (window.innerWidth > 600 || document.getElementById("mobileZoomBar")) return;
+    if (window.innerWidth > 768 || document.getElementById("mobileZoomBar")) return;
 
     const bar = document.createElement("div");
     bar.id = "mobileZoomBar";
     bar.className = "mobile-zoom-bar";
     bar.innerHTML = `
       <button type="button" id="zoomOutBtn" aria-label="تصغير">−</button>
-      <span id="mobileZoomLabel">82%</span>
+      <span id="mobileZoomLabel">85%</span>
       <button type="button" id="zoomInBtn" aria-label="تكبير">+</button>
       <button type="button" class="zoom-reset" id="zoomResetBtn">100%</button>
     `;
@@ -1805,14 +1841,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   window.addEventListener("DOMContentLoaded", initZoomBar);
   window.addEventListener("resize", () => {
-    if (window.innerWidth <= 600) {
+    if (window.innerWidth <= 768) {
       initZoomBar();
       applyZoom(currentZoom);
     } else {
       const target = getZoomTarget();
       if (target) {
+        target.style.zoom = "";
         target.style.transform = "";
-        target.style.width = "";
       }
     }
   });
