@@ -161,3 +161,69 @@ label{color:var(--muted);font-size:14px}
     opacity: 1 !important;
   }
 }
+/* ===== Mobile Viewport Fit & Zoom Controls for Book Ticket ===== */
+@media (max-width: 600px) {
+  html, body {
+    max-width: 100vw !important;
+    overflow-x: hidden !important;
+  }
+
+  .book-zoom-target,
+  .booking-container,
+  .booking-page,
+  .ticket-booking,
+  main,
+  .container {
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  .book-zoom-target {
+    transform-origin: top center;
+    zoom: var(--mobile-zoom, 0.82);
+  }
+}
+
+.mobile-zoom-bar {
+  position: fixed;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 9999;
+  display: none;
+  align-items: center;
+  gap: 8px;
+  background: rgba(15, 23, 42, 0.92);
+  color: #ffffff;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  font-size: 13px;
+}
+
+@media (max-width: 600px) {
+  .mobile-zoom-bar {
+    display: flex;
+  }
+}
+
+.mobile-zoom-bar button {
+  background: #22c55e;
+  color: #052e16;
+  border: none;
+  border-radius: 999px;
+  width: 28px;
+  height: 28px;
+  font-weight: 700;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.mobile-zoom-bar .zoom-reset {
+  background: rgba(255, 255, 255, 0.15);
+  color: #ffffff;
+  width: auto;
+  padding: 0 10px;
+  font-size: 12px;
+}

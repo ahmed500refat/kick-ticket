@@ -1748,3 +1748,72 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (document.getElementById('admin-matches-section')) initAdminPage();
   startAutoExpiryWatcher();
 });
+/* ===== Mobile Zoom Controller (- / Reset / +) ===== */
+(function () {
+  const MIN_ZOOM = 0.55;
+  const MAX_ZOOM = 1.15;
+  const STEP_ZOOM = 0.08;
+  let currentZoom = 0.82;
+
+  function getZoomTarget() {
+    return (
+      document.querySelector(".book-zoom-target") ||
+      document.querySelector(".booking-container") ||
+      document.querySelector(".booking-page") ||
+      document.querySelector("main") ||
+      document.body
+    );
+  }
+
+  function applyZoom(val) {
+    currentZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Number(val.toFixed(2))));
+    const target = getZoomTarget();
+    if (target) {
+      target.style.setProperty("--mobile-zoom", currentZoom);
+      target.style.transform = window.innerWidth <= 600 ? `scale(${currentZoom})` : "";
+      target.style.transformOrigin = "top center";
+      target.style.width = window.innerWidth <= 600 ? `${(100 / currentZoom).toFixed(1)}%` : "";
+      target.style.marginLeft = "auto";
+      target.style.marginRight = "auto";
+    }
+    const label = document.getElementById("mobileZoomLabel");
+    if (label) {
+      label.textContent = `${Math.round(currentZoom * 100)}%`;
+    }
+  }
+
+  function initZoomBar() {
+    if (window.innerWidth > 600 || document.getElementById("mobileZoomBar")) return;
+
+    const bar = document.createElement("div");
+    bar.id = "mobileZoomBar";
+    bar.className = "mobile-zoom-bar";
+    bar.innerHTML = `
+      <button type="button" id="zoomOutBtn" aria-label="تصغير">−</button>
+      <span id="mobileZoomLabel">82%</span>
+      <button type="button" id="zoomInBtn" aria-label="تكبير">+</button>
+      <button type="button" class="zoom-reset" id="zoomResetBtn">100%</button>
+    `;
+    document.body.appendChild(bar);
+
+    document.getElementById("zoomOutBtn").addEventListener("click", () => applyZoom(currentZoom - STEP_ZOOM));
+    document.getElementById("zoomInBtn").addEventListener("click", () => applyZoom(currentZoom + STEP_ZOOM));
+    document.getElementById("zoomResetBtn").addEventListener("click", () => applyZoom(1));
+
+    applyZoom(currentZoom);
+  }
+
+  window.addEventListener("DOMContentLoaded", initZoomBar);
+  window.addEventListener("resize", () => {
+    if (window.innerWidth <= 600) {
+      initZoomBar();
+      applyZoom(currentZoom);
+    } else {
+      const target = getZoomTarget();
+      if (target) {
+        target.style.transform = "";
+        target.style.width = "";
+      }
+    }
+  });
+})();
