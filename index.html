@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta content="width=device-width,initial-scale=1" name="viewport">
+    <title>Matches – Kick Ticket</title>
+    <link href="https://fonts.googleapis.com" rel="preconnect">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+    <link href="style.css" rel="stylesheet">
+  </head>
+  <body>
+    <nav aria-label="Main" class="nav">
+      <a class="logo" href="index.html">Kick Ticket</a>
+      <a aria-current="page" href="index.html">Matches</a>
+      <a href="my-tickets.html">My Tickets</a>
+      <a href="login.html">Login</a>
+      <a href="gate.html">Gate</a>
+    </nav>
+    <main>
+      <h1>Upcoming Matches</h1>
+      <form class="filters" role="search" id="match-filters">
+        <input id="match-search" type="search" aria-label="Search matches" placeholder="Search team" autocomplete="off">
+        <button class="pill" type="button" data-filter="tournament">Tournament</button>
+        <button class="pill" type="button" data-filter="date">Date</button>
+        <button class="pill" type="button" data-filter="team" aria-pressed="true">Team</button>
+        <button class="pill" type="button" data-filter="venue">Venue</button>
+        <select id="tournament-select" aria-label="Select tournament" style="max-width:260px">
+          <option value="ALL">All tournaments</option>
+          <option value="Egyptian Premier League">Egyptian Premier League</option>
+        </select>
+      </form>
+      <p id="search-status" class="muted" aria-live="polite"></p>
+      <div class="grid3" id="matches-grid"></div>
+    </main>
+    <script src="script.js?v=5"></script>
+  </body>
+</html>

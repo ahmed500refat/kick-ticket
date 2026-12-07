@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta content="width=device-width,initial-scale=1" name="viewport">
+    <title>Choose your seat – Kick Ticket</title>
+    <link href="https://fonts.googleapis.com" rel="preconnect">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+    <link href="style.css" rel="stylesheet">
+  </head>
+  <body>
+    <nav aria-label="Main" class="nav">
+      <a class="logo" href="index.html">Kick Ticket</a>
+      <a href="index.html">Matches</a>
+      <a href="my-tickets.html">My Tickets</a>
+      <a href="login.html">Login</a>
+      <a href="gate.html">Gate</a>
+    </nav>
+    <main>
+      <div>
+        <h1>Choose your class & seat</h1>
+        <div class="muted"><span data-match-title>Al Ahly vs Zamalek</span> · <span data-match-venue>Cairo International Stadium</span></div>
+      </div>
+
+      <div class="filters" id="tier-tabs">
+        <button class="pill" type="button" data-tier="FIRST" aria-pressed="true">First Class · EGP 200</button>
+        <button class="pill" type="button" data-tier="SECOND" aria-pressed="false">Second Class · EGP 100</button>
+        <button class="pill" type="button" data-tier="THIRD" aria-pressed="false">Third Class · EGP 75</button>
+      </div>
+
+      <div class="two">
+        <div class="card">
+          <div class="row" style="flex-wrap:wrap">
+            <div>
+              <strong id="tier-heading">First Class (EGP 200)</strong>
+              <div class="muted" id="tier-availability">2,000 of 2,000 tickets available</div>
+            </div>
+            <div style="min-width:180px">
+              <label for="row-select">Select Row</label>
+              <select id="row-select"></select>
+            </div>
+          </div>
+
+          <div class="pitch">PITCH</div>
+          <div class="seats" id="seats-container"></div>
+
+          <div class="legend muted">
+            <span>
+              <span class="seat" style="display:inline-block;vertical-align:middle;width:20px;height:20px"></span>
+              Available
+            </span>
+            <span>
+              <span class="seat selected" style="display:inline-block;vertical-align:middle;width:20px;height:20px"></span>
+              Selected
+            </span>
+            <span>
+              <span class="seat held" style="display:inline-block;vertical-align:middle;width:20px;height:20px"></span>
+              Held
+            </span>
+            <span>
+              <span class="seat taken" style="display:inline-block;vertical-align:middle;width:20px;height:20px"></span>
+              Taken
+            </span>
+          </div>
+        </div>
+
+        <aside class="card">
+          <h2>Your selection</h2>
+          <div class="muted" id="selection">No seat selected</div>
+          <div class="row">
+            <span>Price</span>
+            <b id="seat-price">EGP 200</b>
+          </div>
+          <button class="btn" id="continue-booking" type="button" disabled>
+            Hold seat and continue
+          </button>
+          <div class="muted">The seat is locked for you during checkout</div>
+        </aside>
+      </div>
+    </main>
+    <script src="script.js"></script>
+  </body>
+</html>

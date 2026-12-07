@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta content="width=device-width,initial-scale=1" name="viewport">
+    <title>E-Ticket – Kick Ticket</title>
+    <link href="https://fonts.googleapis.com" rel="preconnect">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+    <link href="style.css" rel="stylesheet">
+  </head>
+  <body>
+    <nav aria-label="Main" class="nav">
+      <a class="logo" href="index.html">Kick Ticket</a>
+      <a href="index.html">Matches</a>
+      <a href="my-tickets.html">My Tickets</a>
+      <a href="login.html">Login</a>
+      <a href="gate.html">Gate</a>
+    </nav>
+    <main>
+      <h1>Your E-Ticket</h1>
+      <section class="card ticket-box">
+        <div style="flex:1;min-width:260px;display:flex;flex-direction:column;gap:16px">
+          <h2 data-match-title style="font-size:26px">Al Ahly vs Zamalek</h2>
+          <span data-match-details class="muted">Egyptain Premier League· Sat, [20/8] · [8.00]</span>
+          <div class="row" style="justify-content:flex-start;gap:40px">
+            <div>
+              <div class="muted">Section</div>
+              <b data-seat-section>B</b>
+            </div>
+            <div>
+              <div class="muted">Row</div>
+              <b data-seat-row>1</b>
+            </div>
+            <div>
+              <div class="muted">Seat</div>
+              <b data-seat-number>6</b>
+            </div>
+            <div>
+              <div class="muted">Status</div>
+              <b style="color:var(--accent)">Valid</b>
+            </div>
+          </div>
+          <div class="muted">Show this QR code to the gate validator at entry</div>
+          <div class="row" style="justify-content:flex-start">
+            <button class="btn" onclick="window.print()">Download ticket</button>
+            <a class="btn alt" href="my-tickets.html">Back to My Tickets</a>
+          </div>
+        </div>
+        <div class="qr" id="ticket-qr" role="img" aria-label="Ticket QR code"></div>
+      </section>
+    </main>
+    <script src="qr.js"></script>
+    <script src="script.js"></script>
+  </body>
+</html>

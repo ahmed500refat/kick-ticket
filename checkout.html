@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta content="width=device-width,initial-scale=1" name="viewport">
+    <title>Checkout – Kick Ticket</title>
+    <link href="https://fonts.googleapis.com" rel="preconnect">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+    <link href="style.css" rel="stylesheet">
+  </head>
+  <body>
+    <nav aria-label="Main" class="nav">
+      <a class="logo" href="index.html">Kick Ticket</a>
+      <a href="index.html">Matches</a>
+      <a href="my-tickets.html">My Tickets</a>
+      <a href="login.html">Login</a>
+      <a href="gate.html">Gate</a>
+    </nav>
+    <main>
+      <h1>Checkout</h1>
+      <div class="two">
+        <form action="ticket.html" class="card">
+          <h2>Payment details</h2>
+          <label for="cn">Card number</label>
+          <input id="cn" inputmode="numeric" placeholder="0000 0000 0000 0000" required>
+          <label for="nm">Name on card</label>
+          <input id="nm" placeholder="Full name" required>
+          <div class="row">
+            <div style="flex:1">
+              <label for="ex">Expiry</label>
+              <input id="ex" placeholder="MM/YY" required>
+            </div>
+            <div style="flex:1">
+              <label for="cv">CVV</label>
+              <input id="cv" placeholder="123" required>
+            </div>
+          </div>
+          <button class="btn" type="submit">Pay EGP 350</button>
+          <div class="muted">Payments are processed securely by the payment gateway</div>
+        </form>
+        <div style="display:flex;flex-direction:column;gap:16px">
+          <div class="warn">Seat held for 10:00 minutes</div>
+          <div class="card">
+            <h2 data-match-title>Al Ahly vs Zamalek</h2>
+            <span data-match-seat class="muted">Section B · Row 1 · Seat 6</span>
+            <div class="row">
+              <span>Total</span>
+              <b>EGP 350</b>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+    <script src="script.js"></script>
+  </body>
+</html>

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta content="width=device-width,initial-scale=1" name="viewport">
+    <title>Login – Kick Ticket</title>
+    <link href="https://fonts.googleapis.com" rel="preconnect">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+    <link href="style.css" rel="stylesheet">
+  </head>
+  <body>
+    <nav aria-label="Main" class="nav">
+      <a class="logo" href="index.html">Kick Ticket</a>
+      <a href="index.html">Matches</a>
+      <a href="my-tickets.html">My Tickets</a>
+      <a aria-current="page" href="login.html">Login</a>
+      <a href="gate.html">Gate</a>
+    </nav>
+    <main>
+      <form action="index.html" class="card auth" style="gap:14px;padding:32px">
+        <div class="tabs" role="tablist">
+          <button aria-selected="true" data-tab="login" role="tab" type="button">Login</button>
+          <button aria-selected="false" data-tab="register" role="tab" type="button">Register</button>
+        </div>
+        <div data-reg hidden>
+          <label for="fn">Full name</label>
+          <input id="fn">
+        </div>
+        <label for="em">Email</label>
+        <input id="em" placeholder="you@example.com" required type="email">
+        <div data-reg hidden>
+          <label for="ph">Phone</label>
+          <input id="ph" type="tel">
+        </div>
+        <label for="pw">Password</label>
+        <input id="pw" required type="password">
+        <button class="btn" id="auth-go" type="submit">Log in</button>
+      </form>
+    </main>
+    <script src="script.js"></script>
+  </body>
+</html>

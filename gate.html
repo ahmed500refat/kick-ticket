@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta content="width=device-width,initial-scale=1" name="viewport">
+    <title>Gate Validator – Kick Ticket</title>
+    <link href="https://fonts.googleapis.com" rel="preconnect">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+    <link href="style.css" rel="stylesheet">
+  </head>
+  <body>
+    <nav aria-label="Main" class="nav">
+      <a class="logo" href="index.html">Kick Ticket</a>
+      <a href="index.html">Matches</a>
+      <a href="my-tickets.html">My Tickets</a>
+      <a href="login.html">Login</a>
+      <a aria-current="page" href="gate.html">Gate</a>
+    </nav>
+    <main>
+      <h1>Scan ticket</h1>
+      <div class="two even">
+        <section class="card" style="align-items:center;gap:16px;padding:32px">
+          <div class="scan muted" style="flex-direction:column;gap:10px">
+            <div id="gate-qr-wrap" hidden>
+              <div class="qr" id="gate-qr" role="img" aria-label="Ticket QR preview"></div>
+            </div>
+            <div id="gate-scan-hint">Scan the ticket QR with any scanner app, then type the code below</div>
+          </div>
+          <div class="muted">Ticket code example: KT-AHLY-001</div>
+          <input aria-label="Ticket code" placeholder="Ticket code">
+          <button class="btn" type="button" style="width:100%">Validate</button>
+        </section>
+        <section id="gate-result-card" class="card" hidden style="gap:14px;padding:28px">
+          <span id="gate-status-chip" class="chip ok">Valid ticket · Entry granted</span>
+          <h2 id="gate-match-title" style="font-size:24px"></h2>
+          <span id="gate-match-seat" class="muted"></span>
+          <span id="gate-holder-name" class="muted"></span>
+          <div class="muted">The ticket status will change to "Used" after confirmation.</div>
+          <button id="gate-confirm-btn" class="btn" type="button">Confirm entry</button>
+        </section>
+      </div>
+    </main>
+    <script src="qr.js"></script>
+    <script src="script.js"></script>
+  </body>
+</html>
