@@ -48,12 +48,17 @@ def hash_password(password: str, salt: str | None = None) -> str:
 
 
 def verify_password(password: str, stored_hash: str) -> bool:
-    try:
-        salt, hex_hash = stored_hash.split("$", 1)
-        dk = hashlib.scrypt(password.encode("utf-8"), salt=salt.encode("utf-8"), n=16384, r=8, p=1)
-        return hmac.compare_digest(dk.hex(), hex_hash)
-    except Exception:
+    if not stored_hash:
         return False
+    stored_str = str(stored_hash)
+    if "$" in stored_str:
+        try:
+            salt, hex_hash = stored_str.split("$", 1)
+            dk = hashlib.scrypt(password.encode("utf-8"), salt=salt.encode("utf-8"), n=16384, r=8, p=1)
+            return hmac.compare_digest(dk.hex(), hex_hash)
+        except Exception:
+            return False
+    return hmac.compare_digest(stored_str, password)
 
 
 def hash_token(token: str) -> str:
@@ -186,6 +191,7 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 conn.close()
                 self._send_json(200, {"ok": True, "status": "healthy", "db": "connected"})
             except Exception as exc:
+                print(f"[HEALTH ERROR] {exc}", flush=True)
                 self._send_json(500, {"ok": False, "status": "unhealthy", "error": str(exc)})
             return
 
@@ -308,6 +314,7 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             cur.close()
             self._send_json(200, {"ok": True, "matches": matches})
         except Exception as exc:
+            print(f"[MATCHES ERROR] {exc}", flush=True)
             self._send_json(500, {"ok": False, "error": str(exc)})
         finally:
             if conn:
@@ -325,6 +332,7 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 return
             self._send_json(200, {"ok": True, "user": user})
         except Exception as exc:
+            print(f"[ME ERROR] {exc}", flush=True)
             self._send_json(500, {"ok": False, "error": str(exc)})
         finally:
             if conn:
@@ -380,6 +388,12 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         except MySQLError as exc:
             if conn:
                 conn.rollback()
+            print(f"[REGISTER MYSQL ERROR] {exc}", flush=True)
+            self._send_json(500, {"ok": False, "error": str(exc)})
+        except Exception as exc:
+            if conn:
+                conn.rollback()
+            print(f"[REGISTER ERROR] {exc}", flush=True)
             self._send_json(500, {"ok": False, "error": str(exc)})
         finally:
             if conn:
@@ -401,14 +415,29 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         conn = None
         try:
             conn = get_db_connection()
-            cur = conn.cursor()
-            cur.execute("SELECT id, name, email, phone, password_hash, role FROM users WHERE email = %s", (email,))
-            row = cur.fetchone()
-            if not row or not verify_password(password, row[4]):
+            cur = conn.cursor(dictionary=True)
+            cur.execute("SELECT * FROM users WHERE LOWER(email) = LOWER(%s) LIMIT 1", (email,))
+            user_row = cur.fetchone()
+
+            stored_pw = ""
+            if user_row:
+                stored_pw = (
+                    user_row.get("password_hash")
+                    or user_row.get("password")
+                    or user_row.get("pass_hash")
+                    or ""
+                )
+
+            if not user_row or not verify_password(password, stored_pw):
                 self._send_json(401, {"ok": False, "error": "Invalid email or password"})
                 return
 
-            user_id, name, u_email, phone, _, role = row
+            user_id = user_row["id"]
+            name = user_row.get("name") or email.split("@")[0]
+            u_email = user_row.get("email") or email
+            phone = user_row.get("phone")
+            role = user_row.get("role") or "fan"
+
             token = secrets.token_urlsafe(32)
             expires = datetime.utcnow() + timedelta(days=14)
             cur.execute(
@@ -428,6 +457,7 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             if conn:
                 conn.rollback()
+            print(f"[LOGIN ERROR] {exc}", flush=True)
             self._send_json(500, {"ok": False, "error": str(exc)})
         finally:
             if conn:
@@ -467,7 +497,7 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         try:
             conn = get_db_connection()
             cur = conn.cursor()
-            cur.execute("SELECT id, name FROM users WHERE email = %s", (email,))
+            cur.execute("SELECT id, name FROM users WHERE LOWER(email) = LOWER(%s)", (email,))
             row = cur.fetchone()
             if not row:
                 self._send_json(200, {"ok": True, "message": "If this email exists, a reset code was sent."})
@@ -495,6 +525,7 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             if conn:
                 conn.rollback()
+            print(f"[FORGOT ERROR] {exc}", flush=True)
             self._send_json(500, {"ok": False, "error": str(exc)})
         finally:
             if conn:
@@ -550,6 +581,7 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             if conn:
                 conn.rollback()
+            print(f"[PROFILE ERROR] {exc}", flush=True)
             self._send_json(500, {"ok": False, "error": str(exc)})
         finally:
             if conn:
@@ -664,6 +696,7 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         except MySQLError as exc:
             if conn:
                 conn.rollback()
+            print(f"[ORDER MYSQL ERROR] {exc}", flush=True)
             if exc.errno == 1062:
                 self._send_json(409, {"ok": False, "error": "One or more selected seats are already taken"})
             else:
@@ -671,6 +704,7 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             if conn:
                 conn.rollback()
+            print(f"[ORDER ERROR] {exc}", flush=True)
             self._send_json(500, {"ok": False, "error": str(exc)})
         finally:
             if conn:
@@ -702,6 +736,7 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             cur.close()
             self._send_json(200, {"ok": True, "tickets": tickets})
         except Exception as exc:
+            print(f"[TICKETS ERROR] {exc}", flush=True)
             self._send_json(500, {"ok": False, "error": str(exc)})
         finally:
             if conn:
@@ -730,6 +765,7 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 return
             self._send_json(200, {"ok": True, "ticket": ticket})
         except Exception as exc:
+            print(f"[SINGLE TICKET ERROR] {exc}", flush=True)
             self._send_json(500, {"ok": False, "error": str(exc)})
         finally:
             if conn:
@@ -787,6 +823,7 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             if conn:
                 conn.rollback()
+            print(f"[CANCEL ERROR] {exc}", flush=True)
             self._send_json(500, {"ok": False, "error": str(exc)})
         finally:
             if conn:
@@ -882,6 +919,7 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             if conn:
                 conn.rollback()
+            print(f"[GATE ERROR] {exc}", flush=True)
             self._send_json(500, {"ok": False, "error": str(exc)})
         finally:
             if conn:
