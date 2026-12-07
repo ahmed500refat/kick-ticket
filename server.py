@@ -73,39 +73,6 @@ def send_email_smtp(
     body_text: str,
     html_content: str | None = None,
 ) -> tuple[bool, str]:
-    resend_key = os.environ.get("RESEND_API_KEY", "").strip()
-    resend_sender = os.environ.get("RESEND_SENDER", "Kick Ticket <onboarding@resend.dev>").strip()
-
-    if resend_key:
-        payload_dict = {
-            "from": resend_sender,
-            "to": [to_email],
-            "subject": subject,
-            "text": body_text,
-        }
-        if html_content:
-            payload_dict["html"] = html_content
-
-        req = urllib.request.Request(
-            "https://api.resend.com/emails",
-            data=json.dumps(payload_dict).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {resend_key}",
-                "Content-Type": "application/json",
-            },
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                if 200 <= resp.status < 300:
-                    return True, "Sent via Resend API"
-                return False, f"Resend HTTP {resp.status}"
-        except urllib.error.HTTPError as exc:
-            err_body = exc.read().decode("utf-8", errors="ignore")
-            return False, f"Resend HTTPError {exc.code}: {err_body}"
-        except Exception as exc:
-            return False, f"Resend error: {exc}"
-
     brevo_key = os.environ.get("BREVO_API_KEY", "").strip()
     brevo_sender = os.environ.get("BREVO_SENDER", os.environ.get("SMTP_SENDER", "")).strip()
 
@@ -139,6 +106,39 @@ def send_email_smtp(
             return False, f"Brevo HTTPError {exc.code}: {err_body}"
         except Exception as exc:
             return False, f"Brevo error: {exc}"
+
+    resend_key = os.environ.get("RESEND_API_KEY", "").strip()
+    resend_sender = os.environ.get("RESEND_SENDER", "Kick Ticket <onboarding@resend.dev>").strip()
+
+    if resend_key:
+        payload_dict = {
+            "from": resend_sender,
+            "to": [to_email],
+            "subject": subject,
+            "text": body_text,
+        }
+        if html_content:
+            payload_dict["html"] = html_content
+
+        req = urllib.request.Request(
+            "https://api.resend.com/emails",
+            data=json.dumps(payload_dict).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {resend_key}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                if 200 <= resp.status < 300:
+                    return True, "Sent via Resend API"
+                return False, f"Resend HTTP {resp.status}"
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="ignore")
+            return False, f"Resend HTTPError {exc.code}: {err_body}"
+        except Exception as exc:
+            return False, f"Resend error: {exc}"
 
     smtp_host = os.environ.get("SMTP_HOST", "").strip()
     smtp_port = int(os.environ.get("SMTP_PORT", "587"))
@@ -293,12 +293,15 @@ class KickTicketHandler(BaseHTTPRequestHandler):
 
     def _send_json(self, status_code: int, payload: dict):
         raw = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
-        self.send_response(status_code)
-        self._set_cors_headers()
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(raw)))
-        self.end_headers()
-        self.wfile.write(raw)
+        try:
+            self.send_response(status_code)
+            self._set_cors_headers()
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def _read_json_body(self) -> dict:
         length = int(self.headers.get("Content-Length", "0") or "0")
@@ -308,10 +311,13 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         return json.loads(raw.decode("utf-8"))
 
     def do_OPTIONS(self):
-        self.send_response(204)
-        self._set_cors_headers()
-        self.send_header("Content-Length", "0")
-        self.end_headers()
+        try:
+            self.send_response(204)
+            self._set_cors_headers()
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
@@ -436,20 +442,27 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         content_type = mime_map.get(target.suffix.lower(), "application/octet-stream")
         data = target.read_bytes()
 
-        self.send_response(200)
-        self._set_cors_headers()
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.send_response(200)
+            self._set_cors_headers()
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def _handle_get_matches(self):
         conn = None
         try:
             conn = get_db_connection()
             cur = conn.cursor(dictionary=True)
-            cur.execute("SELECT * FROM v_matches ORDER BY sort_order ASC, date_label ASC")
-            matches = cur.fetchall()
+            try:
+                cur.execute("SELECT * FROM v_matches")
+                matches = cur.fetchall()
+            except Exception:
+                cur.execute("SELECT * FROM matches WHERE status = 'on_sale'")
+                matches = cur.fetchall()
 
             taken_by_match = {}
             held_by_match = {}
@@ -463,18 +476,18 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                     """
                 )
                 for r in cur.fetchall():
-                    mid = str(r["match_id"])
-                    sec = str(r["section"] or "FIRST").strip().upper()
+                    mid = str(r.get("match_id", ""))
+                    sec = str(r.get("section") or "FIRST").strip().upper()
                     if sec.startswith("1") or "FIRST" in sec:
                         sec = "FIRST"
                     elif sec.startswith("2") or "SECOND" in sec:
                         sec = "SECOND"
                     elif sec.startswith("3") or "THIRD" in sec:
                         sec = "THIRD"
-                    label = f"Section {sec}, Row {r['row_no']}, Seat {r['seat_no']}"
-                    if r["status"] == "taken":
+                    label = f"Section {sec}, Row {r.get('row_no', 1)}, Seat {r.get('seat_no', 1)}"
+                    if r.get("status") == "taken":
                         taken_by_match.setdefault(mid, []).append(label)
-                    elif r["status"] == "held":
+                    elif r.get("status") == "held":
                         held_by_match.setdefault(mid, []).append(label)
             except Exception:
                 pass
@@ -488,15 +501,15 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                     """
                 )
                 for t in cur.fetchall():
-                    mid = str(t["match_id"])
-                    sec = str(t["section"] or "FIRST").strip().upper()
+                    mid = str(t.get("match_id", ""))
+                    sec = str(t.get("section") or "FIRST").strip().upper()
                     if sec.startswith("1") or "FIRST" in sec:
                         sec = "FIRST"
                     elif sec.startswith("2") or "SECOND" in sec:
                         sec = "SECOND"
                     elif sec.startswith("3") or "THIRD" in sec:
                         sec = "THIRD"
-                    label = f"Section {sec}, Row {t['row_no']}, Seat {t['seat_no']}"
+                    label = f"Section {sec}, Row {t.get('row_no', 1)}, Seat {t.get('seat_no', 1)}"
                     taken_by_match.setdefault(mid, [])
                     if label not in taken_by_match[mid]:
                         taken_by_match[mid].append(label)
@@ -504,7 +517,7 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 pass
 
             for m in matches:
-                mid = str(m.get("id"))
+                mid = str(m.get("id", ""))
                 m["takenSeats"] = taken_by_match.get(mid, [])
                 m["heldSeats"] = held_by_match.get(mid, [])
 
