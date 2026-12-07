@@ -286,8 +286,12 @@ function injectMobilePolishStyles() {
   style.id = 'kt-mobile-polish-style';
   style.textContent = `
     *, *::before, *::after { box-sizing: border-box; }
-    html, body { max-width: 100%; overflow-x: auto; touch-action: pan-x pan-y pinch-zoom; }
+    html, body { width: 100%; max-width: 100%; margin: 0; overflow-x: hidden; }
+    body { position: relative; }
     main, .nav { width: 100%; max-width: 1180px; margin-left: auto; margin-right: auto; padding-left: 16px; padding-right: 16px; }
+    img, video, canvas, svg, iframe, table { max-width: 100%; }
+    .seats, #seats-container { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    .seat-row { width: max-content; margin-left: auto; margin-right: auto; }
     .seat.taken, .seat[disabled].taken {
       background: #475569 !important;
       color: #cbd5e1 !important;
@@ -1206,7 +1210,7 @@ function initSeatsPage() {
         const isHeld = heldSet.has(key);
         const cls = isTaken ? 'seat taken' : isHeld ? 'seat held' : 'seat';
         const dis = (isTaken || isHeld) ? 'disabled' : '';
-        html += `<button aria-label="${label}" aria-pressed="false" class="${cls}" ${dis} type="button" title="${isTaken ? 'Taken seat' : `Seat ${s}`}" style="font-size:11px;font-weight:600">${s}</button>`;
+        html += `<button aria-label="${label}" aria-pressed="false" class="${cls}" ${dis} type="button" title="${isTaken ? 'Taken seat' : `Seat ${s}`}" style="font-size:11px;font-weight:600;color:#ffffff">${s}</button>`;
       }
       html += '</div>';
     }
@@ -1885,50 +1889,35 @@ document.addEventListener('DOMContentLoaded', async () => {
   startAutoExpiryWatcher();
 });
 
-/* ===== Centered Mobile Horizontal Pan & Pinch Zoom ===== */
+/* ===== Mobile: centered page + manual pinch zoom & pan ===== */
 (function () {
-  function isMobileView() {
-    return window.innerWidth <= 768;
-  }
-
-  function centerMobileHorizontal() {
+  function setupMobileView() {
     enableMobilePinchAndPan();
     document.getElementById('mobileZoomBar')?.remove();
-    if (!isMobileView()) return;
 
-    const target =
-      document.querySelector('.book-zoom-target') ||
-      document.querySelector('.booking-container') ||
-      document.querySelector('.booking-page') ||
-      document.querySelector('main') ||
-      document.body;
-
-    if (target && target !== document.body) {
-      target.style.zoom = '';
-      target.style.transform = 'none';
-      target.style.marginLeft = 'auto';
-      target.style.marginRight = 'auto';
+    // Clear any old zoom/transform that pushed the page sideways
+    const main = document.querySelector('main');
+    if (main) {
+      main.style.zoom = '';
+      main.style.transform = 'none';
     }
 
-    const wrap = target?.parentElement?.classList.contains('mobile-pan-wrap')
-      ? target.parentElement
-      : null;
-
+    // Start at the left edge so nothing is hidden
     requestAnimationFrame(() => {
-      if (wrap && wrap.scrollWidth > wrap.clientWidth) {
-        wrap.scrollLeft = (wrap.scrollWidth - wrap.clientWidth) / 2;
-      } else if (document.documentElement.scrollWidth > document.documentElement.clientWidth) {
-        document.documentElement.scrollLeft =
-          (document.documentElement.scrollWidth - document.documentElement.clientWidth) / 2;
+      window.scrollTo(0, window.scrollY);
+      // Centre the seat map inside its own box if it is wider than the screen
+      const seats = document.getElementById('seats-container') || document.querySelector('.seats');
+      if (seats && seats.scrollWidth > seats.clientWidth) {
+        seats.scrollLeft = (seats.scrollWidth - seats.clientWidth) / 2;
       }
     });
   }
 
+  // Run once on load only. No resize listener, so the page never
+  // snaps back while you are zooming or moving it with your fingers.
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', centerMobileHorizontal);
+    document.addEventListener('DOMContentLoaded', setupMobileView);
   } else {
-    centerMobileHorizontal();
+    setupMobileView();
   }
-
-  window.addEventListener('resize', centerMobileHorizontal);
 })();
