@@ -286,13 +286,32 @@ function injectMobilePolishStyles() {
   style.id = 'kt-mobile-polish-style';
   style.textContent = `
     *, *::before, *::after { box-sizing: border-box; }
-    html, body { max-width: 100%; overflow-x: auto; touch-action: pan-x pan-y pinch-zoom; }
-    main, .nav { width: 100%; max-width: 1180px; margin-left: auto; margin-right: auto; padding-left: 16px; padding-right: 16px; }
-    .seat.taken, .seat[disabled].taken {
+    html, body {
+      width: 100%;
+      min-width: 100%;
+      margin: 0;
+      padding: 0;
+      overflow-x: auto !important;
+      overflow-y: auto;
+      touch-action: pan-x pan-y pinch-zoom !important;
+      -webkit-overflow-scrolling: touch;
+    }
+    main, .nav {
+      width: 100%;
+      max-width: 1180px;
+      margin-left: auto !important;
+      margin-right: auto !important;
+      padding-left: 16px;
+      padding-right: 16px;
+    }
+    button.seat, .seat, .seats button {
+      color: #f8fafc !important;
+    }
+    button.seat.taken, .seat.taken, .seat[disabled].taken, .seats button.taken {
       background: #475569 !important;
-      color: #cbd5e1 !important;
+      color: #f1f5f9 !important;
       border-color: #64748b !important;
-      opacity: 0.72 !important;
+      opacity: 0.85 !important;
       cursor: not-allowed !important;
     }
     .profile-menu-wrap { position: relative; display: inline-flex; align-items: center; flex-shrink: 0; margin-left: auto; }
@@ -332,7 +351,7 @@ function injectMobilePolishStyles() {
     }
     #admin-matches-section .table > * { min-width: 0; overflow-wrap: anywhere; }
     @media (max-width: 640px) {
-      .nav { flex-wrap: wrap; gap: 8px; }
+      .nav { flex-wrap: wrap; gap: 8px; justify-content: center; }
       .profile-dropdown { right: 0; left: auto; width: min(260px, calc(100vw - 24px)); }
       .kt-stadium-diagram { grid-template-columns: 48px 1fr 48px; }
       h1, h2, h3, .card, .ticket-box, .row > div { max-width: 100%; overflow-wrap: anywhere; word-break: break-word; }
@@ -1206,7 +1225,7 @@ function initSeatsPage() {
         const isHeld = heldSet.has(key);
         const cls = isTaken ? 'seat taken' : isHeld ? 'seat held' : 'seat';
         const dis = (isTaken || isHeld) ? 'disabled' : '';
-        html += `<button aria-label="${label}" aria-pressed="false" class="${cls}" ${dis} type="button" title="${isTaken ? 'Taken seat' : `Seat ${s}`}" style="font-size:11px;font-weight:600">${s}</button>`;
+        html += `<button aria-label="${label}" aria-pressed="false" class="${cls}" ${dis} type="button" title="${isTaken ? 'Taken seat' : `Seat ${s}"}" style="font-size:11px;font-weight:600;color:#f8fafc">${s}</button>`;
       }
       html += '</div>';
     }
@@ -1916,10 +1935,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     requestAnimationFrame(() => {
       if (wrap && wrap.scrollWidth > wrap.clientWidth) {
-        wrap.scrollLeft = (wrap.scrollWidth - wrap.clientWidth) / 2;
+        wrap.scrollLeft = Math.max(0, (wrap.scrollWidth - wrap.clientWidth) / 2);
       } else if (document.documentElement.scrollWidth > document.documentElement.clientWidth) {
-        document.documentElement.scrollLeft =
-          (document.documentElement.scrollWidth - document.documentElement.clientWidth) / 2;
+        const mid = Math.max(0, (document.documentElement.scrollWidth - document.documentElement.clientWidth) / 2);
+        document.documentElement.scrollLeft = mid;
+        document.body.scrollLeft = mid;
       }
     });
   }
