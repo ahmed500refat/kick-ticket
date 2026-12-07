@@ -260,6 +260,14 @@ def get_auth_user(cursor, auth_header: str | None) -> dict | None:
     row = cursor.fetchone()
     if not row:
         return None
+    if isinstance(row, dict):
+        return {
+            "id": row.get("id"),
+            "name": row.get("name"),
+            "email": row.get("email"),
+            "phone": row.get("phone"),
+            "role": row.get("role"),
+        }
     return {"id": row[0], "name": row[1], "email": row[2], "phone": row[3], "role": row[4]}
 
 
