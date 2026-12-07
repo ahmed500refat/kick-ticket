@@ -170,6 +170,11 @@ function filterActiveMatches(list) {
   return (Array.isArray(list) ? list : []).filter(m => !isMatchExpired(m));
 }
 
+function normalizeSeatLabel(s) {
+  const parsed = parseSeat(s);
+  return `Section ${parsed.section}, Row ${parsed.row}, Seat ${parsed.seat}`;
+}
+
 function normalizeServerMatch(m) {
   const home = m.homeTeam || m.home_team || '';
   const away = m.awayTeam || m.away_team || '';
@@ -183,6 +188,14 @@ function normalizeServerMatch(m) {
   const firstSold = Number(m.sold_first ?? m.tiers?.FIRST?.sold ?? 0) || 0;
   const secondSold = Number(m.sold_second ?? m.tiers?.SECOND?.sold ?? 0) || 0;
   const thirdSold = Number(m.sold_third ?? m.tiers?.THIRD?.sold ?? 0) || 0;
+
+  const takenSeats = Array.isArray(m.takenSeats)
+    ? m.takenSeats.map(normalizeSeatLabel)
+    : (Array.isArray(m.taken_seats) ? m.taken_seats.map(normalizeSeatLabel) : []);
+
+  const heldSeats = Array.isArray(m.heldSeats)
+    ? m.heldSeats.map(normalizeSeatLabel)
+    : (Array.isArray(m.held_seats) ? m.held_seats.map(normalizeSeatLabel) : []);
 
   return {
     id: String(m.id),
@@ -220,8 +233,8 @@ function normalizeServerMatch(m) {
         cols: 25
       }
     },
-    takenSeats: Array.isArray(m.takenSeats) ? m.takenSeats : [],
-    heldSeats: Array.isArray(m.heldSeats) ? m.heldSeats : []
+    takenSeats,
+    heldSeats
   };
 }
 
@@ -256,14 +269,32 @@ function normalizeServerTicket(rawTicket, fallbackMatch, fallbackUser, fallbackC
   };
 }
 
+function enableMobilePinchAndPan() {
+  let vp = document.querySelector('meta[name="viewport"]');
+  if (!vp) {
+    vp = document.createElement('meta');
+    vp.name = 'viewport';
+    document.head.append(vp);
+  }
+  vp.setAttribute('content', 'width=device-width, initial-scale=1.0, minimum-scale=0.5, maximum-scale=5.0, user-scalable=yes');
+}
+
 function injectMobilePolishStyles() {
+  enableMobilePinchAndPan();
   if (document.getElementById('kt-mobile-polish-style')) return;
   const style = document.createElement('style');
   style.id = 'kt-mobile-polish-style';
   style.textContent = `
     *, *::before, *::after { box-sizing: border-box; }
-    html, body { max-width: 100%; overflow-x: hidden; }
+    html, body { max-width: 100%; overflow-x: auto; touch-action: pan-x pan-y pinch-zoom; }
     main, .nav { width: 100%; max-width: 1180px; margin-left: auto; margin-right: auto; padding-left: 16px; padding-right: 16px; }
+    .seat.taken, .seat[disabled].taken {
+      background: #475569 !important;
+      color: #cbd5e1 !important;
+      border-color: #64748b !important;
+      opacity: 0.72 !important;
+      cursor: not-allowed !important;
+    }
     .profile-menu-wrap { position: relative; display: inline-flex; align-items: center; flex-shrink: 0; margin-left: auto; }
     .profile-dropdown { position: absolute; top: calc(100% + 8px); right: 0; left: auto; min-width: 230px; max-width: calc(100vw - 24px); z-index: 9999; box-sizing: border-box; white-space: normal; overflow-wrap: anywhere; }
     .profile-dropdown .profile-meta, .profile-dropdown .profile-item { white-space: normal; overflow-wrap: anywhere; text-align: left; }
@@ -1082,7 +1113,7 @@ function initSeatsPage() {
   let activeRow = 1;
   localStorage.removeItem('selectedSeat');
 
-  const normSeatKey = s => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const normSeatKey = s => normalizeSeatLabel(s).toLowerCase();
   const takenSet = new Set((match?.takenSeats || []).map(normSeatKey));
   const heldSet = new Set((match?.heldSeats || []).map(normSeatKey));
 
@@ -1175,7 +1206,7 @@ function initSeatsPage() {
         const isHeld = heldSet.has(key);
         const cls = isTaken ? 'seat taken' : isHeld ? 'seat held' : 'seat';
         const dis = (isTaken || isHeld) ? 'disabled' : '';
-        html += `<button aria-label="${label}" aria-pressed="false" class="${cls}" ${dis} type="button" title="Seat ${s}" style="font-size:11px;color:var(--text);font-weight:600">${s}</button>`;
+        html += `<button aria-label="${label}" aria-pressed="false" class="${cls}" ${dis} type="button" title="${isTaken ? 'Taken seat' : `Seat ${s}`}" style="font-size:11px;font-weight:600">${s}</button>`;
       }
       html += '</div>';
     }
@@ -1289,6 +1320,14 @@ function initCheckoutPage() {
         const savedTicket = normalizeServerTicket(firstSrvTicket, match, user, cardHolder);
         saveTickets([savedTicket, ...getTickets().filter(t => t.code !== savedTicket.code)]);
         localStorage.setItem('activeTicketCode', savedTicket.code);
+
+        const matches = getMatches();
+        const idx = matches.findIndex(m => String(m.id) === String(match.id));
+        if (idx !== -1) {
+          matches[idx].takenSeats = [...new Set([...(matches[idx].takenSeats || []).map(normalizeSeatLabel), normalizeSeatLabel(seatObj.label)])];
+          saveMatches(matches);
+        }
+
         window.location.href = 'ticket.html';
         return;
       } catch (e) {
@@ -1314,7 +1353,7 @@ function initCheckoutPage() {
     if (idx !== -1) {
       matches[idx].sold = (Number(matches[idx].sold) || 0) + 1;
       if (matches[idx].tiers?.[seatObj.section]) matches[idx].tiers[seatObj.section].sold = (Number(matches[idx].tiers[seatObj.section].sold) || 0) + 1;
-      matches[idx].takenSeats = [...new Set([...(matches[idx].takenSeats || []), seatObj.label])];
+      matches[idx].takenSeats = [...new Set([...(matches[idx].takenSeats || []).map(normalizeSeatLabel), normalizeSeatLabel(seatObj.label)])];
       saveMatches(matches);
     }
     window.location.href = 'ticket.html';
@@ -1839,19 +1878,21 @@ document.addEventListener('DOMContentLoaded', async () => {
   await syncFromServer();
   updateNavbarAuth();
   if (document.getElementById('matches-grid')) initMatchesPage();
+  if (document.getElementById('seats-container') || document.querySelector('.seats')) initSeatsPage();
   if (document.getElementById('my-tickets-list')) initMyTicketsPage();
   if (document.getElementById('ticket-qr')) initTicketPage();
   if (document.getElementById('admin-matches-section')) initAdminPage();
   startAutoExpiryWatcher();
 });
 
-/* ===== Centered Mobile Horizontal Pan (Without Zoom Controls) ===== */
+/* ===== Centered Mobile Horizontal Pan & Pinch Zoom ===== */
 (function () {
   function isMobileView() {
     return window.innerWidth <= 768;
   }
 
   function centerMobileHorizontal() {
+    enableMobilePinchAndPan();
     document.getElementById('mobileZoomBar')?.remove();
     if (!isMobileView()) return;
 

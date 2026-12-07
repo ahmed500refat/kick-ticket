@@ -450,6 +450,64 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             cur = conn.cursor(dictionary=True)
             cur.execute("SELECT * FROM v_matches ORDER BY sort_order ASC, date_label ASC")
             matches = cur.fetchall()
+
+            taken_by_match = {}
+            held_by_match = {}
+
+            try:
+                cur.execute(
+                    """
+                    SELECT match_id, section, row_no, seat_no, status
+                    FROM seat_reservations
+                    WHERE status IN ('taken', 'held')
+                    """
+                )
+                for r in cur.fetchall():
+                    mid = str(r["match_id"])
+                    sec = str(r["section"] or "FIRST").strip().upper()
+                    if sec.startswith("1") or "FIRST" in sec:
+                        sec = "FIRST"
+                    elif sec.startswith("2") or "SECOND" in sec:
+                        sec = "SECOND"
+                    elif sec.startswith("3") or "THIRD" in sec:
+                        sec = "THIRD"
+                    label = f"Section {sec}, Row {r['row_no']}, Seat {r['seat_no']}"
+                    if r["status"] == "taken":
+                        taken_by_match.setdefault(mid, []).append(label)
+                    elif r["status"] == "held":
+                        held_by_match.setdefault(mid, []).append(label)
+            except Exception:
+                pass
+
+            try:
+                cur.execute(
+                    """
+                    SELECT match_id, section, row_no, seat_no
+                    FROM tickets
+                    WHERE status != 'Cancelled'
+                    """
+                )
+                for t in cur.fetchall():
+                    mid = str(t["match_id"])
+                    sec = str(t["section"] or "FIRST").strip().upper()
+                    if sec.startswith("1") or "FIRST" in sec:
+                        sec = "FIRST"
+                    elif sec.startswith("2") or "SECOND" in sec:
+                        sec = "SECOND"
+                    elif sec.startswith("3") or "THIRD" in sec:
+                        sec = "THIRD"
+                    label = f"Section {sec}, Row {t['row_no']}, Seat {t['seat_no']}"
+                    taken_by_match.setdefault(mid, [])
+                    if label not in taken_by_match[mid]:
+                        taken_by_match[mid].append(label)
+            except Exception:
+                pass
+
+            for m in matches:
+                mid = str(m.get("id"))
+                m["takenSeats"] = taken_by_match.get(mid, [])
+                m["heldSeats"] = held_by_match.get(mid, [])
+
             cur.close()
             self._send_json(200, {"ok": True, "matches": matches})
         except Exception as exc:
