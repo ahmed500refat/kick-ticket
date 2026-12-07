@@ -5,6 +5,7 @@ import os
 import secrets
 import smtplib
 import ssl
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -67,106 +68,117 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def _post_json(url: str, payload: dict, headers: dict) -> tuple[bool, str]:
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json", "accept": "application/json", **headers},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            if 200 <= resp.status < 300:
-                return True, f"HTTP {resp.status}"
-            return False, f"HTTP {resp.status}"
-    except urllib.error.HTTPError as exc:
-        err_body = exc.read().decode("utf-8", errors="ignore")
-        return False, f"HTTPError {exc.code}: {err_body}"
-    except Exception as exc:
-        return False, f"error: {exc}"
-
-
 def send_email_smtp(
     to_email: str,
     subject: str,
     body_text: str,
     html_content: str | None = None,
 ) -> tuple[bool, str]:
-    """Try Brevo API first, then Resend API, then SMTP.
-    If one provider fails, the next one is tried instead of giving up.
-    (Railway Trial/Hobby plans block SMTP, so the HTTPS APIs come first.)"""
-    errors = []
-
-    # 1) Brevo API - works without a domain (verified sender email is enough)
     brevo_key = os.environ.get("BREVO_API_KEY", "").strip()
     brevo_sender = os.environ.get("BREVO_SENDER", os.environ.get("SMTP_SENDER", "")).strip()
+
     if brevo_key and brevo_sender:
-        payload = {
+        payload_dict = {
             "sender": {"email": brevo_sender, "name": "Kick Ticket"},
             "to": [{"email": to_email}],
             "subject": subject,
             "textContent": body_text,
         }
         if html_content:
-            payload["htmlContent"] = html_content
-        ok, info = _post_json("https://api.brevo.com/v3/smtp/email", payload, {"api-key": brevo_key})
-        if ok:
-            return True, "Sent via Brevo API"
-        errors.append(f"Brevo {info}")
-    elif brevo_key or brevo_sender:
-        errors.append("Brevo skipped: needs both BREVO_API_KEY and BREVO_SENDER")
+            payload_dict["htmlContent"] = html_content
 
-    # 2) Resend API - needs a verified domain to send to other people's emails
+        req = urllib.request.Request(
+            "https://api.brevo.com/v3/smtp/email",
+            data=json.dumps(payload_dict).encode("utf-8"),
+            headers={
+                "accept": "application/json",
+                "api-key": brevo_key,
+                "content-type": "application/json",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                if 200 <= resp.status < 300:
+                    return True, "Sent via Brevo API"
+                return False, f"Brevo HTTP {resp.status}"
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="ignore")
+            return False, f"Brevo HTTPError {exc.code}: {err_body}"
+        except Exception as exc:
+            return False, f"Brevo error: {exc}"
+
     resend_key = os.environ.get("RESEND_API_KEY", "").strip()
     resend_sender = os.environ.get("RESEND_SENDER", "Kick Ticket <onboarding@resend.dev>").strip()
-    if resend_key:
-        payload = {"from": resend_sender, "to": [to_email], "subject": subject, "text": body_text}
-        if html_content:
-            payload["html"] = html_content
-        ok, info = _post_json("https://api.resend.com/emails", payload, {"Authorization": f"Bearer {resend_key}"})
-        if ok:
-            return True, "Sent via Resend API"
-        errors.append(f"Resend {info}")
 
-    # 3) SMTP - blocked on Railway Trial/Hobby, works locally or on Pro
+    if resend_key:
+        payload_dict = {
+            "from": resend_sender,
+            "to": [to_email],
+            "subject": subject,
+            "text": body_text,
+        }
+        if html_content:
+            payload_dict["html"] = html_content
+
+        req = urllib.request.Request(
+            "https://api.resend.com/emails",
+            data=json.dumps(payload_dict).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {resend_key}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                if 200 <= resp.status < 300:
+                    return True, "Sent via Resend API"
+                return False, f"Resend HTTP {resp.status}"
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="ignore")
+            return False, f"Resend HTTPError {exc.code}: {err_body}"
+        except Exception as exc:
+            return False, f"Resend error: {exc}"
+
     smtp_host = os.environ.get("SMTP_HOST", "").strip()
     smtp_port = int(os.environ.get("SMTP_PORT", "587"))
     smtp_login = os.environ.get("SMTP_LOGIN", "").strip()
     smtp_password = os.environ.get("SMTP_APP_PASSWORD", "").strip()
     smtp_sender = os.environ.get("SMTP_SENDER", smtp_login).strip()
-    if smtp_host and smtp_sender:
-        msg = EmailMessage()
-        msg["Subject"] = subject
-        msg["From"] = smtp_sender
-        msg["To"] = to_email
-        msg.set_content(body_text)
-        if html_content:
-            msg.add_alternative(html_content, subtype="html")
-        try:
-            if smtp_port == 465:
-                context = ssl.create_default_context()
-                with smtplib.SMTP_SSL(smtp_host, smtp_port, context=context, timeout=15) as server:
-                    if smtp_login and smtp_password:
-                        server.login(smtp_login, smtp_password)
-                    server.send_message(msg)
-            else:
-                with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as server:
-                    server.ehlo()
-                    try:
-                        server.starttls(context=ssl.create_default_context())
-                        server.ehlo()
-                    except Exception:
-                        pass
-                    if smtp_login and smtp_password:
-                        server.login(smtp_login, smtp_password)
-                    server.send_message(msg)
-            return True, "Sent via SMTP"
-        except Exception as exc:
-            errors.append(f"SMTP error: {exc}")
 
-    if not errors:
+    if not smtp_host or not smtp_sender:
         return False, "Email provider not configured"
-    return False, " | ".join(errors)
+
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = smtp_sender
+    msg["To"] = to_email
+    msg.set_content(body_text)
+    if html_content:
+        msg.add_alternative(html_content, subtype="html")
+
+    try:
+        if smtp_port == 465:
+            context = ssl.create_default_context()
+            with smtplib.SMTP_SSL(smtp_host, smtp_port, context=context, timeout=15) as server:
+                if smtp_login and smtp_password:
+                    server.login(smtp_login, smtp_password)
+                server.send_message(msg)
+        else:
+            with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as server:
+                server.ehlo()
+                try:
+                    server.starttls(context=ssl.create_default_context())
+                    server.ehlo()
+                except Exception:
+                    pass
+                if smtp_login and smtp_password:
+                    server.login(smtp_login, smtp_password)
+                server.send_message(msg)
+        return True, "Sent via SMTP"
+    except Exception as exc:
+        return False, str(exc)
 
 
 def send_ticket_qr_email(to_email: str, holder_name: str, match_info: dict, tickets: list[dict]):
@@ -282,12 +294,15 @@ class KickTicketHandler(BaseHTTPRequestHandler):
 
     def _send_json(self, status_code: int, payload: dict):
         raw = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
-        self.send_response(status_code)
-        self._set_cors_headers()
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(raw)))
-        self.end_headers()
-        self.wfile.write(raw)
+        try:
+            self.send_response(status_code)
+            self._set_cors_headers()
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def _read_json_body(self) -> dict:
         length = int(self.headers.get("Content-Length", "0") or "0")
@@ -297,10 +312,13 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         return json.loads(raw.decode("utf-8"))
 
     def do_OPTIONS(self):
-        self.send_response(204)
-        self._set_cors_headers()
-        self.send_header("Content-Length", "0")
-        self.end_headers()
+        try:
+            self.send_response(204)
+            self._set_cors_headers()
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
@@ -316,8 +334,9 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 conn.close()
                 self._send_json(200, {"ok": True, "status": "healthy", "db": "connected"})
             except Exception as exc:
-                print(f"[HEALTH ERROR] {exc}", flush=True)
-                self._send_json(500, {"ok": False, "status": "unhealthy", "error": str(exc)})
+                tb = traceback.format_exc()
+                print(f"[HEALTH TRACEBACK]\n{tb}", flush=True)
+                self._send_json(500, {"ok": False, "status": "unhealthy", "error": str(exc) or repr(exc)})
             return
 
         if path == "/api/matches":
@@ -425,20 +444,27 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         content_type = mime_map.get(target.suffix.lower(), "application/octet-stream")
         data = target.read_bytes()
 
-        self.send_response(200)
-        self._set_cors_headers()
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.send_response(200)
+            self._set_cors_headers()
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def _handle_get_matches(self):
         conn = None
         try:
             conn = get_db_connection()
             cur = conn.cursor(dictionary=True)
-            cur.execute("SELECT * FROM v_matches ORDER BY sort_order ASC, date_label ASC")
-            matches = cur.fetchall()
+            try:
+                cur.execute("SELECT * FROM v_matches")
+                matches = cur.fetchall()
+            except Exception:
+                cur.execute("SELECT * FROM matches WHERE status = 'on_sale'")
+                matches = cur.fetchall()
 
             taken_by_match = {}
             held_by_match = {}
@@ -452,18 +478,18 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                     """
                 )
                 for r in cur.fetchall():
-                    mid = str(r["match_id"])
-                    sec = str(r["section"] or "FIRST").strip().upper()
+                    mid = str(r.get("match_id", ""))
+                    sec = str(r.get("section") or "FIRST").strip().upper()
                     if sec.startswith("1") or "FIRST" in sec:
                         sec = "FIRST"
                     elif sec.startswith("2") or "SECOND" in sec:
                         sec = "SECOND"
                     elif sec.startswith("3") or "THIRD" in sec:
                         sec = "THIRD"
-                    label = f"Section {sec}, Row {r['row_no']}, Seat {r['seat_no']}"
-                    if r["status"] == "taken":
+                    label = f"Section {sec}, Row {r.get('row_no', 1)}, Seat {r.get('seat_no', 1)}"
+                    if r.get("status") == "taken":
                         taken_by_match.setdefault(mid, []).append(label)
-                    elif r["status"] == "held":
+                    elif r.get("status") == "held":
                         held_by_match.setdefault(mid, []).append(label)
             except Exception:
                 pass
@@ -477,15 +503,15 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                     """
                 )
                 for t in cur.fetchall():
-                    mid = str(t["match_id"])
-                    sec = str(t["section"] or "FIRST").strip().upper()
+                    mid = str(t.get("match_id", ""))
+                    sec = str(t.get("section") or "FIRST").strip().upper()
                     if sec.startswith("1") or "FIRST" in sec:
                         sec = "FIRST"
                     elif sec.startswith("2") or "SECOND" in sec:
                         sec = "SECOND"
                     elif sec.startswith("3") or "THIRD" in sec:
                         sec = "THIRD"
-                    label = f"Section {sec}, Row {t['row_no']}, Seat {t['seat_no']}"
+                    label = f"Section {sec}, Row {t.get('row_no', 1)}, Seat {t.get('seat_no', 1)}"
                     taken_by_match.setdefault(mid, [])
                     if label not in taken_by_match[mid]:
                         taken_by_match[mid].append(label)
@@ -493,15 +519,16 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 pass
 
             for m in matches:
-                mid = str(m.get("id"))
+                mid = str(m.get("id", ""))
                 m["takenSeats"] = taken_by_match.get(mid, [])
                 m["heldSeats"] = held_by_match.get(mid, [])
 
             cur.close()
             self._send_json(200, {"ok": True, "matches": matches})
         except Exception as exc:
-            print(f"[MATCHES ERROR] {exc}", flush=True)
-            self._send_json(500, {"ok": False, "error": str(exc)})
+            tb = traceback.format_exc()
+            print(f"[MATCHES TRACEBACK]\n{tb}", flush=True)
+            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc), "traceback": tb})
         finally:
             if conn:
                 conn.close()
@@ -518,8 +545,9 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 return
             self._send_json(200, {"ok": True, "user": user})
         except Exception as exc:
-            print(f"[ME ERROR] {exc}", flush=True)
-            self._send_json(500, {"ok": False, "error": str(exc)})
+            tb = traceback.format_exc()
+            print(f"[ME TRACEBACK]\n{tb}", flush=True)
+            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc), "traceback": tb})
         finally:
             if conn:
                 conn.close()
@@ -574,13 +602,15 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         except MySQLError as exc:
             if conn:
                 conn.rollback()
-            print(f"[REGISTER MYSQL ERROR] {exc}", flush=True)
-            self._send_json(500, {"ok": False, "error": str(exc)})
+            tb = traceback.format_exc()
+            print(f"[REGISTER MYSQL TRACEBACK]\n{tb}", flush=True)
+            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc), "traceback": tb})
         except Exception as exc:
             if conn:
                 conn.rollback()
-            print(f"[REGISTER ERROR] {exc}", flush=True)
-            self._send_json(500, {"ok": False, "error": str(exc)})
+            tb = traceback.format_exc()
+            print(f"[REGISTER TRACEBACK]\n{tb}", flush=True)
+            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc), "traceback": tb})
         finally:
             if conn:
                 conn.close()
@@ -643,8 +673,9 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             if conn:
                 conn.rollback()
-            print(f"[LOGIN ERROR] {exc}", flush=True)
-            self._send_json(500, {"ok": False, "error": str(exc)})
+            tb = traceback.format_exc()
+            print(f"[LOGIN TRACEBACK]\n{tb}", flush=True)
+            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc), "traceback": tb})
         finally:
             if conn:
                 conn.close()
@@ -737,8 +768,10 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             if conn:
                 conn.rollback()
-            print(f"[FORGOT ERROR] {exc}", flush=True)
-            self._send_json(500, {"ok": False, "error": str(exc), "message": str(exc)})
+            tb = traceback.format_exc()
+            print(f"[FORGOT TRACEBACK]\n{tb}", flush=True)
+            err_detail = str(exc) or repr(exc)
+            self._send_json(500, {"ok": False, "error": err_detail, "message": err_detail, "traceback": tb})
         finally:
             if conn:
                 conn.close()
@@ -785,8 +818,10 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             if conn:
                 conn.rollback()
-            print(f"[RESET ERROR] {exc}", flush=True)
-            self._send_json(500, {"ok": False, "error": str(exc), "message": str(exc)})
+            tb = traceback.format_exc()
+            print(f"[RESET TRACEBACK]\n{tb}", flush=True)
+            err_detail = str(exc) or repr(exc)
+            self._send_json(500, {"ok": False, "error": err_detail, "message": err_detail, "traceback": tb})
         finally:
             if conn:
                 conn.close()
@@ -841,8 +876,9 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             if conn:
                 conn.rollback()
-            print(f"[PROFILE ERROR] {exc}", flush=True)
-            self._send_json(500, {"ok": False, "error": str(exc)})
+            tb = traceback.format_exc()
+            print(f"[PROFILE TRACEBACK]\n{tb}", flush=True)
+            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc), "traceback": tb})
         finally:
             if conn:
                 conn.close()
@@ -975,16 +1011,18 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         except MySQLError as exc:
             if conn:
                 conn.rollback()
-            print(f"[ORDER MYSQL ERROR] {exc}", flush=True)
-            if exc.errno == 1062:
+            tb = traceback.format_exc()
+            print(f"[ORDER MYSQL TRACEBACK]\n{tb}", flush=True)
+            if getattr(exc, "errno", None) == 1062:
                 self._send_json(409, {"ok": False, "error": "One or more selected seats are already taken"})
             else:
-                self._send_json(500, {"ok": False, "error": str(exc)})
+                self._send_json(500, {"ok": False, "error": str(exc) or repr(exc), "traceback": tb})
         except Exception as exc:
             if conn:
                 conn.rollback()
-            print(f"[ORDER ERROR] {exc}", flush=True)
-            self._send_json(500, {"ok": False, "error": str(exc)})
+            tb = traceback.format_exc()
+            print(f"[ORDER TRACEBACK]\n{tb}", flush=True)
+            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc), "traceback": tb})
         finally:
             if conn:
                 conn.close()
@@ -1015,8 +1053,9 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             cur.close()
             self._send_json(200, {"ok": True, "tickets": tickets})
         except Exception as exc:
-            print(f"[TICKETS ERROR] {exc}", flush=True)
-            self._send_json(500, {"ok": False, "error": str(exc)})
+            tb = traceback.format_exc()
+            print(f"[TICKETS TRACEBACK]\n{tb}", flush=True)
+            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc), "traceback": tb})
         finally:
             if conn:
                 conn.close()
@@ -1044,8 +1083,9 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 return
             self._send_json(200, {"ok": True, "ticket": ticket})
         except Exception as exc:
-            print(f"[SINGLE TICKET ERROR] {exc}", flush=True)
-            self._send_json(500, {"ok": False, "error": str(exc)})
+            tb = traceback.format_exc()
+            print(f"[SINGLE TICKET TRACEBACK]\n{tb}", flush=True)
+            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc), "traceback": tb})
         finally:
             if conn:
                 conn.close()
@@ -1102,8 +1142,9 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             if conn:
                 conn.rollback()
-            print(f"[CANCEL ERROR] {exc}", flush=True)
-            self._send_json(500, {"ok": False, "error": str(exc)})
+            tb = traceback.format_exc()
+            print(f"[CANCEL TRACEBACK]\n{tb}", flush=True)
+            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc), "traceback": tb})
         finally:
             if conn:
                 conn.close()
@@ -1198,8 +1239,9 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             if conn:
                 conn.rollback()
-            print(f"[GATE ERROR] {exc}", flush=True)
-            self._send_json(500, {"ok": False, "error": str(exc)})
+            tb = traceback.format_exc()
+            print(f"[GATE TRACEBACK]\n{tb}", flush=True)
+            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc), "traceback": tb})
         finally:
             if conn:
                 conn.close()
