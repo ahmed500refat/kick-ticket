@@ -65,7 +65,42 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+import urllib.request
+import urllib.error
+
 def send_email_smtp(to_email: str, subject: str, body_text: str) -> tuple[bool, str]:
+    brevo_key = os.environ.get("BREVO_API_KEY", "").strip()
+    brevo_sender = os.environ.get("BREVO_SENDER", os.environ.get("SMTP_SENDER", "")).strip()
+
+    if brevo_key and brevo_sender:
+        payload = json.dumps({
+            "sender": {"email": brevo_sender, "name": "Kick Ticket"},
+            "to": [{"email": to_email}],
+            "subject": subject,
+            "textContent": body_text,
+        }).encode("utf-8")
+
+        req = urllib.request.Request(
+            "https://api.brevo.com/v3/smtp/email",
+            data=payload,
+            headers={
+                "accept": "application/json",
+                "api-key": brevo_key,
+                "content-type": "application/json",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                if 200 <= resp.status < 300:
+                    return True, "Sent via Brevo API"
+                return False, f"Brevo HTTP {resp.status}"
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="ignore")
+            return False, f"Brevo HTTPError {exc.code}: {err_body}"
+        except Exception as exc:
+            return False, f"Brevo error: {exc}"
+
     smtp_host = os.environ.get("SMTP_HOST", "").strip()
     smtp_port = int(os.environ.get("SMTP_PORT", "587"))
     smtp_login = os.environ.get("SMTP_LOGIN", "").strip()
@@ -73,7 +108,7 @@ def send_email_smtp(to_email: str, subject: str, body_text: str) -> tuple[bool, 
     smtp_sender = os.environ.get("SMTP_SENDER", smtp_login).strip()
 
     if not smtp_host or not smtp_sender:
-        return False, "SMTP not configured"
+        return False, "SMTP or Brevo not configured"
 
     msg = EmailMessage()
     msg["Subject"] = subject
@@ -102,7 +137,6 @@ def send_email_smtp(to_email: str, subject: str, body_text: str) -> tuple[bool, 
         return True, "Sent"
     except Exception as exc:
         return False, str(exc)
-
 
 def get_auth_user(cursor, auth_header: str | None) -> dict | None:
     if not auth_header or not auth_header.startswith("Bearer "):
