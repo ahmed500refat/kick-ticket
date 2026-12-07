@@ -1748,22 +1748,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (document.getElementById('admin-matches-section')) initAdminPage();
   startAutoExpiryWatcher();
 });
-st MIN_ZOOM = 0.55;
-  const MAX_ZOOM = 1.15;
-  const STEP_ZOOM = 0.08;
-  let currentZoom = 0.82;
-
-  function getZoomTarget() {
-    return (
-      document.querySelector(".book-zoom-target") ||
-      document.querySelector(".booking-container") ||
-      document.querySelector(".booking-page") ||
-      document.querySelector("main") ||
-      document.body
-    );
-  }
-
-  /* ===== Centered Mobile Zoom + Free Left/Right Scroll ===== */
+/* ===== Centered Mobile Zoom + Free Left/Right Scroll ===== */
 (function () {
   const MIN_ZOOM = 0.5;
   const MAX_ZOOM = 1.25;
