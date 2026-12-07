@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta content="width=device-width,initial-scale=1" name="viewport">
+    <title>Admin Dashboard – Kick Ticket</title>
+    <link href="https://fonts.googleapis.com" rel="preconnect">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+    <link href="style.css" rel="stylesheet">
+  </head>
+  <body>
+    <nav aria-label="Main" class="nav">
+      <a class="logo" href="index.html">Kick Ticket</a>
+      <a href="index.html">Matches</a>
+      <a href="my-tickets.html">My Tickets</a>
+      <a href="login.html">Login</a>
+      <a id="admin-nav-link" aria-current="page" href="admin.html">Admin</a>
+      <a href="gate.html">Gate</a>
+    </nav>
+
+    <section id="admin-gate" aria-label="Admin login" style="position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;background:rgba(11,31,58,.28);backdrop-filter:blur(6px)">
+      <form id="admin-login-form" class="card" style="width:min(380px,90vw);gap:16px;text-align:center">
+        <h2>Restricted dashboard</h2>
+        <p class="muted">هذه الصفحة للمصمم والمسؤول فقط</p>
+        <label for="admin-password">كلمة مرور الأدمن</label>
+        <input id="admin-password" type="password" autocomplete="current-password" placeholder="Enter password" required>
+        <p id="admin-error" class="muted" style="color:#b91c1c" aria-live="polite"></p>
+        <button class="btn" type="submit">دخول</button>
+      </form>
+    </section>
+
+    <main id="admin-content" style="filter:blur(12px);pointer-events:none;user-select:none">
+      <div class="row">
+        <div>
+          <span class="muted">Management overview</span>
+          <h1>Admin Dashboard</h1>
+        </div>
+        <button class="btn" id="add-match-btn" type="button">Add match</button>
+      </div>
+      <div class="stats" aria-label="Ticket sales statistics">
+        <div class="card stat-card">
+          <span class="muted">Upcoming matches</span>
+          <b>6</b>
+          <small class="stat-note">Matches currently listed</small>
+        </div>
+        <div class="card stat-card">
+          <span class="muted">Tickets sold</span>
+          <b>7,255</b>
+          <small class="stat-note">Across all stadiums</small>
+        </div>
+        <div class="card stat-card">
+          <span class="muted">Estimated revenue</span>
+          <b>EGP 2.478M</b>
+          <small class="stat-note">Based on base ticket prices</small>
+        </div>
+        <div class="card stat-card">
+          <span class="muted">Average capacity</span>
+          <b>57.6%</b>
+          <small class="stat-note">7,255 of 12,600 seats</small>
+        </div>
+      </div>
+
+      <section class="card sales-overview">
+        <div class="row">
+          <div>
+            <span class="muted">Sales performance</span>
+            <h2>Capacity sold by match</h2>
+          </div>
+          <span class="chip ok">Live overview</span>
+        </div>
+        <div class="sales-bars"></div>
+      </section>
+
+      <section class="card" id="admin-matches-section"></section>
+    </main>
+
+    <div id="match-modal" hidden style="position:fixed;inset:0;z-index:999;display:flex;align-items:center;justify-content:center;background:rgba(11,31,58,.65);backdrop-filter:blur(4px)">
+      <form id="match-form" class="card" style="width:min(460px,92vw);gap:12px">
+        <h2 id="match-modal-title">Add match</h2>
+        <input type="hidden" id="m-id">
+        <div class="row">
+          <div style="flex:1">
+            <label for="m-home">Home team</label>
+            <input id="m-home" required placeholder="Al Ahly">
+          </div>
+          <div style="flex:1">
+            <label for="m-away">Away team</label>
+            <input id="m-away" required placeholder="Zamalek">
+          </div>
+        </div>
+        <label for="m-tournament">Tournament</label>
+        <input id="m-tournament" required placeholder="Egyptian Premier League">
+        <div class="row">
+          <div style="flex:1">
+            <label for="m-date">Date & time</label>
+            <input id="m-date" required placeholder="Sat, 20/8 · 8:00 PM">
+          </div>
+          <div style="flex:1">
+            <label for="m-venue">Stadium</label>
+            <input id="m-venue" required placeholder="Cairo International Stadium">
+          </div>
+        </div>
+        <div class="row">
+          <div style="flex:1">
+            <label for="m-price">Base price (EGP)</label>
+            <input id="m-price" type="number" min="1" required placeholder="350">
+          </div>
+          <div style="flex:1">
+            <label for="m-capacity">Capacity</label>
+            <input id="m-capacity" type="number" min="1" required placeholder="2000">
+          </div>
+        </div>
+        <div class="row" style="justify-content:flex-end;margin-top:8px">
+          <button class="btn alt" id="close-match-modal" type="button">Cancel</button>
+          <button class="btn" type="submit">Save match</button>
+        </div>
+      </form>
+    </div>
+
+    <script src="script.js"></script>
+  </body>
+</html>
