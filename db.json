@@ -1,0 +1,477 @@
+{
+  "users": [
+    {
+      "id": "43364bfc-f150-4dc0-b39c-cdd4397c519f",
+      "name": "mohamed637788",
+      "email": "mohamed637788@gmail.com",
+      "phone": "",
+      "role": "fan"
+    },
+    {
+      "id": "10f7f239-425d-4f66-a7bb-94dffa9c898d",
+      "name": "ahmed500refat",
+      "email": "ahmed500refat@gmail.com",
+      "phone": "",
+      "role": "fan",
+      "passwordHash": "2f24cef86a04682e155207da91ad1efda972fc117e207ff6e3e934241b10fbb8"
+    },
+    {
+      "id": "03174b3c-4773-4afd-a006-9adcaa83bab9",
+      "name": "sasa",
+      "email": "mostafamagdyy102023@gmail.com",
+      "phone": "01289055180",
+      "role": "fan"
+    },
+    {
+      "id": "adc927e8-f228-4f0f-a1ab-168371617287",
+      "name": "mostafa mohamed",
+      "email": "mostafa6620066@gmail.com",
+      "phone": "01104851284",
+      "role": "fan"
+    },
+    {
+      "id": "53f24016-2cd8-4dd2-8e50-39bf61e2dd41",
+      "name": "test",
+      "email": "test100@gmail.com",
+      "phone": "01289055180",
+      "role": "fan"
+    }
+  ],
+  "matches": [
+    {
+      "id": "nbe-gouna-gw10",
+      "homeTeam": "National Bank of Egypt",
+      "awayTeam": "El Gouna",
+      "tournament": "Egyptian Premier League",
+      "dateLabel": "Tue, 8/12 · 5:00 PM",
+      "venue": "Suez Stadium",
+      "basePrice": 75,
+      "capacity": 10000,
+      "sold": 3,
+      "tiers": {
+        "FIRST": {
+          "label": "First Class",
+          "price": 200,
+          "capacity": 2000,
+          "sold": 3,
+          "rows": 100,
+          "cols": 20
+        },
+        "SECOND": {
+          "label": "Second Class",
+          "price": 100,
+          "capacity": 3000,
+          "sold": 0,
+          "rows": 120,
+          "cols": 25
+        },
+        "THIRD": {
+          "label": "Third Class",
+          "price": 75,
+          "capacity": 5000,
+          "sold": 0,
+          "rows": 200,
+          "cols": 25
+        }
+      },
+      "takenSeats": [
+        "Section FIRST, Row 1, Seat 1",
+        "Section FIRST, Row 1, Seat 2",
+        "Section FIRST, Row 1, Seat 3"
+      ],
+      "heldSeats": []
+    },
+    {
+      "id": "ceramica-mokawloon-gw10",
+      "homeTeam": "Ceramica Cleopatra",
+      "awayTeam": "Al Mokawloon Al Arab",
+      "tournament": "Egyptian Premier League",
+      "dateLabel": "Tue, 8/12 · 8:00 PM",
+      "venue": "Borg El Arab Stadium",
+      "basePrice": 75,
+      "capacity": 10000,
+      "sold": 0,
+      "tiers": {
+        "FIRST": {
+          "label": "First Class",
+          "price": 200,
+          "capacity": 2000,
+          "sold": 0,
+          "rows": 100,
+          "cols": 20
+        },
+        "SECOND": {
+          "label": "Second Class",
+          "price": 100,
+          "capacity": 3000,
+          "sold": 0,
+          "rows": 120,
+          "cols": 25
+        },
+        "THIRD": {
+          "label": "Third Class",
+          "price": 75,
+          "capacity": 5000,
+          "sold": 0,
+          "rows": 200,
+          "cols": 25
+        }
+      },
+      "takenSeats": [],
+      "heldSeats": []
+    },
+    {
+      "id": "ittihad-enppi-gw10",
+      "homeTeam": "Al Ittihad",
+      "awayTeam": "ENPPI",
+      "tournament": "Egyptian Premier League",
+      "dateLabel": "Tue, 8/12 · 8:00 PM",
+      "venue": "Alexandria Stadium",
+      "basePrice": 75,
+      "capacity": 10000,
+      "sold": 0,
+      "tiers": {
+        "FIRST": {
+          "label": "First Class",
+          "price": 200,
+          "capacity": 2000,
+          "sold": 0,
+          "rows": 100,
+          "cols": 20
+        },
+        "SECOND": {
+          "label": "Second Class",
+          "price": 100,
+          "capacity": 3000,
+          "sold": 0,
+          "rows": 120,
+          "cols": 25
+        },
+        "THIRD": {
+          "label": "Third Class",
+          "price": 75,
+          "capacity": 5000,
+          "sold": 0,
+          "rows": 200,
+          "cols": 25
+        }
+      },
+      "takenSeats": [],
+      "heldSeats": []
+    },
+    {
+      "id": "modern-canal-gw10",
+      "homeTeam": "Modern Sport",
+      "awayTeam": "Canal SC",
+      "tournament": "Egyptian Premier League",
+      "dateLabel": "Wed, 9/12 · 8:00 PM",
+      "venue": "Cairo International Stadium",
+      "basePrice": 75,
+      "capacity": 10000,
+      "sold": 0,
+      "tiers": {
+        "FIRST": {
+          "label": "First Class",
+          "price": 200,
+          "capacity": 2000,
+          "sold": 0,
+          "rows": 100,
+          "cols": 20
+        },
+        "SECOND": {
+          "label": "Second Class",
+          "price": 100,
+          "capacity": 3000,
+          "sold": 0,
+          "rows": 120,
+          "cols": 25
+        },
+        "THIRD": {
+          "label": "Third Class",
+          "price": 75,
+          "capacity": 5000,
+          "sold": 0,
+          "rows": 200,
+          "cols": 25
+        }
+      },
+      "takenSeats": [],
+      "heldSeats": []
+    },
+    {
+      "id": "zamalek-masry-gw10",
+      "homeTeam": "Zamalek",
+      "awayTeam": "Al Masry",
+      "tournament": "Egyptian Premier League",
+      "dateLabel": "Wed, 9/12 · 8:00 PM",
+      "venue": "Borg El Arab Stadium",
+      "basePrice": 75,
+      "capacity": 10000,
+      "sold": 0,
+      "tiers": {
+        "FIRST": {
+          "label": "First Class",
+          "price": 200,
+          "capacity": 2000,
+          "sold": 0,
+          "rows": 100,
+          "cols": 20
+        },
+        "SECOND": {
+          "label": "Second Class",
+          "price": 100,
+          "capacity": 3000,
+          "sold": 0,
+          "rows": 120,
+          "cols": 25
+        },
+        "THIRD": {
+          "label": "Third Class",
+          "price": 75,
+          "capacity": 5000,
+          "sold": 0,
+          "rows": 200,
+          "cols": 25
+        }
+      },
+      "takenSeats": [],
+      "heldSeats": []
+    },
+    {
+      "id": "petrojet-pyramids-gw10",
+      "homeTeam": "Petrojet",
+      "awayTeam": "Pyramids",
+      "tournament": "Egyptian Premier League",
+      "dateLabel": "Thu, 10/12 · 5:00 PM",
+      "venue": "Suez Stadium",
+      "basePrice": 75,
+      "capacity": 10000,
+      "sold": 0,
+      "tiers": {
+        "FIRST": {
+          "label": "First Class",
+          "price": 200,
+          "capacity": 2000,
+          "sold": 0,
+          "rows": 100,
+          "cols": 20
+        },
+        "SECOND": {
+          "label": "Second Class",
+          "price": 100,
+          "capacity": 3000,
+          "sold": 0,
+          "rows": 120,
+          "cols": 25
+        },
+        "THIRD": {
+          "label": "Third Class",
+          "price": 75,
+          "capacity": 5000,
+          "sold": 0,
+          "rows": 200,
+          "cols": 25
+        }
+      },
+      "takenSeats": [],
+      "heldSeats": []
+    },
+    {
+      "id": "asyut-zed-gw10",
+      "homeTeam": "Asyut Petroleum",
+      "awayTeam": "ZED",
+      "tournament": "Egyptian Premier League",
+      "dateLabel": "Thu, 10/12 · 5:00 PM",
+      "venue": "Borg El Arab Stadium",
+      "basePrice": 75,
+      "capacity": 10000,
+      "sold": 0,
+      "tiers": {
+        "FIRST": {
+          "label": "First Class",
+          "price": 200,
+          "capacity": 2000,
+          "sold": 0,
+          "rows": 100,
+          "cols": 20
+        },
+        "SECOND": {
+          "label": "Second Class",
+          "price": 100,
+          "capacity": 3000,
+          "sold": 0,
+          "rows": 120,
+          "cols": 25
+        },
+        "THIRD": {
+          "label": "Third Class",
+          "price": 75,
+          "capacity": 5000,
+          "sold": 0,
+          "rows": 200,
+          "cols": 25
+        }
+      },
+      "takenSeats": [],
+      "heldSeats": []
+    },
+    {
+      "id": "abuqir-smouha-gw10",
+      "homeTeam": "Abu Qir Fertilizers",
+      "awayTeam": "Smouha",
+      "tournament": "Egyptian Premier League",
+      "dateLabel": "Thu, 10/12 · 8:00 PM",
+      "venue": "Alexandria Stadium",
+      "basePrice": 75,
+      "capacity": 10000,
+      "sold": 0,
+      "tiers": {
+        "FIRST": {
+          "label": "First Class",
+          "price": 200,
+          "capacity": 2000,
+          "sold": 0,
+          "rows": 100,
+          "cols": 20
+        },
+        "SECOND": {
+          "label": "Second Class",
+          "price": 100,
+          "capacity": 3000,
+          "sold": 0,
+          "rows": 120,
+          "cols": 25
+        },
+        "THIRD": {
+          "label": "Third Class",
+          "price": 75,
+          "capacity": 5000,
+          "sold": 0,
+          "rows": 200,
+          "cols": 25
+        }
+      },
+      "takenSeats": [],
+      "heldSeats": []
+    },
+    {
+      "id": "ghazl-ahly-gw10",
+      "homeTeam": "Ghazl El Mahalla",
+      "awayTeam": "Al Ahly",
+      "tournament": "Egyptian Premier League",
+      "dateLabel": "Thu, 10/12 · 8:00 PM",
+      "venue": "Ghazl El Mahalla Stadium",
+      "basePrice": 75,
+      "capacity": 10000,
+      "sold": 0,
+      "tiers": {
+        "FIRST": {
+          "label": "First Class",
+          "price": 200,
+          "capacity": 2000,
+          "sold": 0,
+          "rows": 100,
+          "cols": 20
+        },
+        "SECOND": {
+          "label": "Second Class",
+          "price": 100,
+          "capacity": 3000,
+          "sold": 0,
+          "rows": 120,
+          "cols": 25
+        },
+        "THIRD": {
+          "label": "Third Class",
+          "price": 75,
+          "capacity": 5000,
+          "sold": 0,
+          "rows": 200,
+          "cols": 25
+        }
+      },
+      "takenSeats": [],
+      "heldSeats": []
+    }
+  ],
+  "tickets": [
+    {
+      "code": "KT-0HXAPO",
+      "matchId": "nbe-gouna-gw10",
+      "matchTitle": "National Bank of Egypt vs El Gouna",
+      "details": "Egyptian Premier League · Tue, 8/12 · 5:00 PM",
+      "venue": "Suez Stadium",
+      "seat": "Section FIRST, Row 1, Seat 3",
+      "seatDisplay": "First Class · Row 1 · Seat 3",
+      "holderName": "Ahmed Refat",
+      "ownerEmail": "ahmed500refat@gmail.com",
+      "price": 200,
+      "status": "Valid"
+    },
+    {
+      "code": "KT-ILMEG3",
+      "matchId": "nbe-gouna-gw10",
+      "matchTitle": "National Bank of Egypt vs El Gouna",
+      "details": "Egyptian Premier League · Tue, 8/12 · 5:00 PM",
+      "venue": "Suez Stadium",
+      "seat": "Section FIRST, Row 1, Seat 2",
+      "seatDisplay": "First Class · Row 1 · Seat 2",
+      "holderName": "Ahmed Refat",
+      "ownerEmail": "ahmed500refat@gmail.com",
+      "price": 200,
+      "status": "Valid"
+    },
+    {
+      "code": "KT-6MILVU",
+      "matchId": "nbe-gouna-gw10",
+      "matchTitle": "National Bank of Egypt vs El Gouna",
+      "details": "Egyptian Premier League · Tue, 8/12 · 5:00 PM",
+      "venue": "Suez Stadium",
+      "seat": "Section FIRST, Row 1, Seat 1",
+      "seatDisplay": "First Class · Row 1 · Seat 1",
+      "holderName": "JJJ",
+      "ownerEmail": "",
+      "price": 200,
+      "status": "Valid"
+    },
+    {
+      "code": "KT-Y5SW4D",
+      "matchId": "talaea-wadi-gw10",
+      "matchTitle": "Talaea El Gaish vs Wadi Degla",
+      "details": "Egyptian Premier League · Tue, 8/12 · 5:00 PM",
+      "venue": "Military Sports Authority Stadium",
+      "seat": "Section THIRD, Row 1, Seat 10",
+      "seatDisplay": "Third Class · Row 1 · Seat 10",
+      "holderName": "Ahmed Refat",
+      "ownerEmail": "",
+      "price": 75,
+      "status": "Used"
+    },
+    {
+      "code": "KT-K54K4U",
+      "matchId": "talaea-wadi-gw10",
+      "matchTitle": "Talaea El Gaish vs Wadi Degla",
+      "details": "Egyptian Premier League · Tue, 8/12 · 5:00 PM",
+      "venue": "Military Sports Authority Stadium",
+      "seat": "Section FIRST, Row 1, Seat 1",
+      "seatDisplay": "First Class · Row 1 · Seat 1",
+      "holderName": "Ahmed Refat",
+      "ownerEmail": "",
+      "price": 200,
+      "status": "Valid"
+    },
+    {
+      "code": "KT-TALAEA-001",
+      "matchId": "talaea-wadi-gw10",
+      "matchTitle": "Talaea El Gaish vs Wadi Degla",
+      "details": "Egyptian Premier League · Tue, 8/12 · 5:00 PM",
+      "venue": "Military Sports Authority Stadium",
+      "seat": "Section FIRST, Row 1, Seat 1",
+      "seatDisplay": "First Class · Row 1 · Seat 1",
+      "holderName": "Demo Fan",
+      "ownerEmail": "",
+      "price": 200,
+      "status": "Valid"
+    }
+  ]
+}
