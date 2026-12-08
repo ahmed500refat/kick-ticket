@@ -68,117 +68,124 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def _post_json(url: str, payload: dict, headers: dict) -> tuple[bool, str]:
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "accept": "application/json", **headers},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            body = resp.read().decode("utf-8", errors="ignore")
+            if 200 <= resp.status < 300:
+                return True, body
+            return False, f"HTTP {resp.status}"
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="ignore")
+        return False, f"HTTPError {exc.code}: {err_body}"
+    except Exception as exc:
+        return False, f"error: {exc}"
+
+
 def send_email_smtp(
     to_email: str,
     subject: str,
     body_text: str,
     html_content: str | None = None,
 ) -> tuple[bool, str]:
+    """Try Brevo API first, then Resend API, then SMTP.
+    If one provider fails, the next one is tried instead of giving up.
+    (Railway Trial/Hobby plans block SMTP, so the HTTPS APIs come first.)"""
+    errors = []
+
+    # 0) Google Apps Script relay - sends from your own Gmail, no domain needed
+    gas_url = os.environ.get("GAS_MAIL_URL", "").strip()
+    gas_secret = os.environ.get("GAS_MAIL_SECRET", "").strip()
+    if gas_url and gas_secret:
+        payload = {
+            "secret": gas_secret,
+            "to": to_email,
+            "subject": subject,
+            "text": body_text,
+            "html": html_content or "",
+        }
+        ok, info = _post_json(gas_url, payload, {})
+        if ok and '"ok":true' in info.replace(" ", ""):
+            return True, "Sent via Gmail (Apps Script)"
+        ok = False
+        errors.append(f"AppsScript {info}")
+
+    # 1) Brevo API - works without a domain (verified sender email is enough)
     brevo_key = os.environ.get("BREVO_API_KEY", "").strip()
     brevo_sender = os.environ.get("BREVO_SENDER", os.environ.get("SMTP_SENDER", "")).strip()
-
     if brevo_key and brevo_sender:
-        payload_dict = {
+        payload = {
             "sender": {"email": brevo_sender, "name": "Kick Ticket"},
             "to": [{"email": to_email}],
             "subject": subject,
             "textContent": body_text,
         }
         if html_content:
-            payload_dict["htmlContent"] = html_content
+            payload["htmlContent"] = html_content
+        ok, info = _post_json("https://api.brevo.com/v3/smtp/email", payload, {"api-key": brevo_key})
+        if ok:
+            return True, "Sent via Brevo API"
+        errors.append(f"Brevo {info}")
+    elif brevo_key or brevo_sender:
+        errors.append("Brevo skipped: needs both BREVO_API_KEY and BREVO_SENDER")
 
-        req = urllib.request.Request(
-            "https://api.brevo.com/v3/smtp/email",
-            data=json.dumps(payload_dict).encode("utf-8"),
-            headers={
-                "accept": "application/json",
-                "api-key": brevo_key,
-                "content-type": "application/json",
-            },
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                if 200 <= resp.status < 300:
-                    return True, "Sent via Brevo API"
-                return False, f"Brevo HTTP {resp.status}"
-        except urllib.error.HTTPError as exc:
-            err_body = exc.read().decode("utf-8", errors="ignore")
-            return False, f"Brevo HTTPError {exc.code}: {err_body}"
-        except Exception as exc:
-            return False, f"Brevo error: {exc}"
-
+    # 2) Resend API - needs a verified domain to send to other people's emails
     resend_key = os.environ.get("RESEND_API_KEY", "").strip()
     resend_sender = os.environ.get("RESEND_SENDER", "Kick Ticket <onboarding@resend.dev>").strip()
-
     if resend_key:
-        payload_dict = {
-            "from": resend_sender,
-            "to": [to_email],
-            "subject": subject,
-            "text": body_text,
-        }
+        payload = {"from": resend_sender, "to": [to_email], "subject": subject, "text": body_text}
         if html_content:
-            payload_dict["html"] = html_content
+            payload["html"] = html_content
+        ok, info = _post_json("https://api.resend.com/emails", payload, {"Authorization": f"Bearer {resend_key}"})
+        if ok:
+            return True, "Sent via Resend API"
+        errors.append(f"Resend {info}")
 
-        req = urllib.request.Request(
-            "https://api.resend.com/emails",
-            data=json.dumps(payload_dict).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {resend_key}",
-                "Content-Type": "application/json",
-            },
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                if 200 <= resp.status < 300:
-                    return True, "Sent via Resend API"
-                return False, f"Resend HTTP {resp.status}"
-        except urllib.error.HTTPError as exc:
-            err_body = exc.read().decode("utf-8", errors="ignore")
-            return False, f"Resend HTTPError {exc.code}: {err_body}"
-        except Exception as exc:
-            return False, f"Resend error: {exc}"
-
+    # 3) SMTP - blocked on Railway Trial/Hobby, works locally or on Pro
     smtp_host = os.environ.get("SMTP_HOST", "").strip()
     smtp_port = int(os.environ.get("SMTP_PORT", "587"))
     smtp_login = os.environ.get("SMTP_LOGIN", "").strip()
     smtp_password = os.environ.get("SMTP_APP_PASSWORD", "").strip()
     smtp_sender = os.environ.get("SMTP_SENDER", smtp_login).strip()
-
-    if not smtp_host or not smtp_sender:
-        return False, "Email provider not configured"
-
-    msg = EmailMessage()
-    msg["Subject"] = subject
-    msg["From"] = smtp_sender
-    msg["To"] = to_email
-    msg.set_content(body_text)
-    if html_content:
-        msg.add_alternative(html_content, subtype="html")
-
-    try:
-        if smtp_port == 465:
-            context = ssl.create_default_context()
-            with smtplib.SMTP_SSL(smtp_host, smtp_port, context=context, timeout=15) as server:
-                if smtp_login and smtp_password:
-                    server.login(smtp_login, smtp_password)
-                server.send_message(msg)
-        else:
-            with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as server:
-                server.ehlo()
-                try:
-                    server.starttls(context=ssl.create_default_context())
+    if smtp_host and smtp_sender:
+        msg = EmailMessage()
+        msg["Subject"] = subject
+        msg["From"] = smtp_sender
+        msg["To"] = to_email
+        msg.set_content(body_text)
+        if html_content:
+            msg.add_alternative(html_content, subtype="html")
+        try:
+            if smtp_port == 465:
+                context = ssl.create_default_context()
+                with smtplib.SMTP_SSL(smtp_host, smtp_port, context=context, timeout=15) as server:
+                    if smtp_login and smtp_password:
+                        server.login(smtp_login, smtp_password)
+                    server.send_message(msg)
+            else:
+                with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as server:
                     server.ehlo()
-                except Exception:
-                    pass
-                if smtp_login and smtp_password:
-                    server.login(smtp_login, smtp_password)
-                server.send_message(msg)
-        return True, "Sent via SMTP"
-    except Exception as exc:
-        return False, str(exc)
+                    try:
+                        server.starttls(context=ssl.create_default_context())
+                        server.ehlo()
+                    except Exception:
+                        pass
+                    if smtp_login and smtp_password:
+                        server.login(smtp_login, smtp_password)
+                    server.send_message(msg)
+            return True, "Sent via SMTP"
+        except Exception as exc:
+            errors.append(f"SMTP error: {exc}")
+
+    if not errors:
+        return False, "Email provider not configured"
+    return False, " | ".join(errors)
 
 
 def send_ticket_qr_email(to_email: str, holder_name: str, match_info: dict, tickets: list[dict]):
