@@ -429,7 +429,7 @@ function enforceAuthGate() {
     window.location.href = 'login.html';
     return false;
   }
-  if (isAdminUser() && page !== 'admin.html') {
+  if (isAdminUser() && page !== 'admin.html' && page !== 'account.html') {
     window.location.href = 'admin.html';
     return false;
   }
@@ -761,39 +761,64 @@ function updateNavbarAuth() {
   }
 
   wrap.innerHTML = `
-    <button class="profile-avatar-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="${esc(displayName)}">${esc(initials)}</button>
-    <div class="profile-dropdown" role="menu" hidden>
-      <div class="profile-meta">
-        <b>${esc(displayName)}</b>
-        ${displayEmail ? `<span>${esc(displayEmail)}</span>` : ''}
-      </div>
-      ${authed ? '<button class="profile-item" type="button" role="menuitem" data-profile-action="update">Update Profile</button>' : ''}
-      <button class="profile-item" type="button" role="menuitem" data-profile-action="switch">${authed ? 'Switch account' : 'Log in'}</button>
-      ${authed ? '<button class="profile-item danger" type="button" role="menuitem" data-profile-action="logout">Logout</button>' : ''}
-    </div>
+    <button class="profile-avatar-btn" type="button" title="${esc(displayName)}" aria-label="My account">${esc(initials)}</button>
   `;
 
   const btn = wrap.querySelector('.profile-avatar-btn');
-  const menu = wrap.querySelector('.profile-dropdown');
-  const closeMenu = () => { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); };
+  if (getCurrentPageName() === 'account.html') btn.setAttribute('aria-current', 'page');
+  btn.addEventListener('click', () => {
+    if (authed) {
+      window.location.href = 'account.html';
+    } else {
+      localStorage.setItem('returnTo', getCurrentPageName() || 'index.html');
+      window.location.href = 'login.html';
+    }
+  });
+}
 
-  btn.addEventListener('click', e => {
-    e.stopPropagation();
-    const open = menu.hidden;
-    menu.hidden = !open;
-    btn.setAttribute('aria-expanded', String(open));
+/* ===== Account page ===== */
+function initAccountPage() {
+  const box = document.getElementById('account-page');
+  if (!box) return;
+  const user = getCurrentUser();
+  if (!user) return;
+
+  const role = isAdminUser(user) ? 'Admin' : isGateStaffUser(user) ? 'Gate Staff' : 'Fan';
+  const username = user.username ? '@' + String(user.username).replace(/^@/, '') : '';
+  let ticketsCount = 0;
+  try { ticketsCount = (getTickets() || []).length; } catch (_) {}
+
+  box.innerHTML = `
+    <div class="kt-account-head">
+      <span class="kt-account-avatar">${esc(getUserInitials(user))}</span>
+      <div class="kt-account-names">
+        <h1>${esc(user.name || user.email || 'My Account')}</h1>
+        ${username ? `<span class="muted">${esc(username)}</span>` : ''}
+      </div>
+    </div>
+
+    <div class="kt-account-grid">
+      <div class="kt-account-item"><span>👤 Full name</span><b>${esc(user.name || '—')}</b></div>
+      <div class="kt-account-item"><span>🔖 Username</span><b>${esc(username || '—')}</b></div>
+      <div class="kt-account-item"><span>📧 Email</span><b>${esc(user.email || '—')}</b></div>
+      <div class="kt-account-item"><span>📱 Phone</span><b>${esc(user.phone || '—')}</b></div>
+      <div class="kt-account-item"><span>🛡️ Account type</span><b>${esc(role)}</b></div>
+      ${role === 'Fan' ? `<div class="kt-account-item"><span>🎟️ My tickets</span><b>${ticketsCount}</b></div>` : ''}
+    </div>
+
+    <div class="kt-account-actions">
+      <button class="btn" type="button" id="account-update">✏️ Update Profile</button>
+      <button class="btn alt kt-logout-btn" type="button" id="account-logout">🚪 Logout</button>
+    </div>
+  `;
+
+  box.querySelector('#account-update').addEventListener('click', () => {
+    openUpdateProfileModal(() => {
+      updateNavbarAuth();
+      initAccountPage();
+    });
   });
-  document.addEventListener('click', e => { if (!wrap.contains(e.target)) closeMenu(); });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(); });
-  menu.querySelector('[data-profile-action="update"]')?.addEventListener('click', () => {
-    closeMenu();
-    openUpdateProfileModal(() => updateNavbarAuth());
-  });
-  menu.querySelector('[data-profile-action="switch"]')?.addEventListener('click', () => {
-    localStorage.setItem('returnTo', getCurrentPageName() || 'index.html');
-    window.location.href = 'login.html';
-  });
-  menu.querySelector('[data-profile-action="logout"]')?.addEventListener('click', performLogout);
+  box.querySelector('#account-logout').addEventListener('click', performLogout);
 }
 
 function applyMatchAndSeatBindings() {
@@ -1905,6 +1930,7 @@ function startAutoExpiryWatcher() {
         saveMatches(active);
         if (document.getElementById('matches-grid')) initMatchesPage();
         if (document.getElementById('admin-matches-section')) initAdminPage();
+  initAccountPage();
       }
     } catch (_) {}
   }, 15000);
@@ -1924,6 +1950,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   initMyTicketsPage();
   initGatePage();
   initAdminPage();
+  initAccountPage();
   await syncFromServer();
   updateNavbarAuth();
   if (document.getElementById('matches-grid')) initMatchesPage();
