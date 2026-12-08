@@ -280,10 +280,12 @@ def get_auth_user(cursor, auth_header: str | None) -> dict | None:
 
 def section_price_multiplier(section: str) -> float:
     s = (section or "").strip().lower()
+    # Matches the prices shown on the site: First 200, Second 100, Third 75
+    # (when base_price is 75). Prices scale if a match has another base_price.
     if "first" in s or "1" in s or "أولى" in s or "اولى" in s:
-        return 2.0
+        return 200 / 75
     if "second" in s or "2" in s or "ثانية" in s or "تانيه" in s:
-        return 1.5
+        return 100 / 75
     return 1.0
 
 
