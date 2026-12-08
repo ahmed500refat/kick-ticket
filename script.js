@@ -1928,3 +1928,20 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.documentElement.classList.add('auth-only');
   }
 })();
+
+/* ===== Mark the current page tab in the nav ===== */
+(function () {
+  function markActiveTab() {
+    const page = window.location.pathname.split('/').pop() || 'index.html';
+    document.querySelectorAll('.nav a:not(.logo)').forEach(a => {
+      const target = (a.getAttribute('href') || '').split('/').pop();
+      if (target === page) a.setAttribute('aria-current', 'page');
+      else a.removeAttribute('aria-current');
+    });
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', markActiveTab);
+  } else {
+    markActiveTab();
+  }
+})();
