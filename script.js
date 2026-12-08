@@ -1921,3 +1921,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     setupMobileView();
   }
 })();
+/* ===== Login page: show only the login/register form ===== */
+(function () {
+  const page = window.location.pathname.split('/').pop() || 'index.html';
+  if (page === 'login.html') {
+    document.documentElement.classList.add('auth-only');
+  }
+})();

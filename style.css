@@ -277,3 +277,7 @@ label{color:var(--muted);font-size:14px}
   padding: 0 10px;
   font-size: 12px;
 }
+/* ===== Login page: form only (no nav, links or profile icon) ===== */
+.auth-only .nav{display:none!important}
+.auth-only main{min-height:100vh;min-height:100dvh;justify-content:center;padding-top:24px;padding-bottom:24px}
+.auth-only .auth{margin-top:0}
