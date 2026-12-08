@@ -1013,9 +1013,15 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             if user.get("email"):
                 email_match = match
                 try:
-                    cur.execute("SELECT home_team, away_team, venue, date_label FROM v_matches WHERE id = %s", (match_id,))
-                    email_match = cur.fetchone() or match
-                except Exception:
+                    info_cur = conn.cursor(dictionary=True)
+                    info_cur.execute(
+                        "SELECT home_team, away_team, venue, date_label FROM v_matches WHERE id = %s",
+                        (match_id,),
+                    )
+                    email_match = info_cur.fetchone() or match
+                    info_cur.close()
+                except Exception as exc:
+                    print(f"[TICKET QR EMAIL] could not load match details: {exc}", flush=True)
                     email_match = match
                 email_sent, _ = send_ticket_qr_email(user["email"], user["name"], email_match, created_tickets)
 
