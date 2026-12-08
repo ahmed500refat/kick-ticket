@@ -210,7 +210,7 @@ function normalizeServerMatch(m) {
     tiers: {
       FIRST: {
         label: 'First Class',
-        price: Number(m.tiers?.FIRST?.price ?? Math.round(basePrice * 2)) || 200,
+        price: Number(m.tiers?.FIRST?.price ?? Math.round(basePrice * 200 / 75)) || 200,
         capacity: Number(m.tiers?.FIRST?.capacity ?? 2000) || 2000,
         sold: firstSold,
         rows: 100,
@@ -218,7 +218,7 @@ function normalizeServerMatch(m) {
       },
       SECOND: {
         label: 'Second Class',
-        price: Number(m.tiers?.SECOND?.price ?? Math.round(basePrice * 1.5)) || 100,
+        price: Number(m.tiers?.SECOND?.price ?? Math.round(basePrice * 100 / 75)) || 100,
         capacity: Number(m.tiers?.SECOND?.capacity ?? 3000) || 3000,
         sold: secondSold,
         rows: 120,
