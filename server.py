@@ -1011,7 +1011,13 @@ class KickTicketHandler(BaseHTTPRequestHandler):
 
             email_sent = False
             if user.get("email"):
-                email_sent, _ = send_ticket_qr_email(user["email"], user["name"], match, created_tickets)
+                email_match = match
+                try:
+                    cur.execute("SELECT home_team, away_team, venue, date_label FROM v_matches WHERE id = %s", (match_id,))
+                    email_match = cur.fetchone() or match
+                except Exception:
+                    email_match = match
+                email_sent, _ = send_ticket_qr_email(user["email"], user["name"], email_match, created_tickets)
 
             self._send_json(
                 201,
