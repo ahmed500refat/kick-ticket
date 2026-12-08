@@ -277,7 +277,12 @@ label{color:var(--muted);font-size:14px}
   padding: 0 10px;
   font-size: 12px;
 }
-/* ===== Login page: form only (no nav, links or profile icon) ===== */
-.auth-only .nav{display:none!important}
-.auth-only main{min-height:100vh;min-height:100dvh;justify-content:center;padding-top:24px;padding-bottom:24px}
-.auth-only .auth{margin-top:0}
+/* ===== Login page: site name only on top (no links or profile icon) ===== */
+.auth-only .nav{justify-content:center}
+.auth-only .nav .logo{margin-right:0}
+.auth-only .nav a:not(.logo),.auth-only .nav .profile-menu-wrap{display:none!important}
+.auth-only .auth{margin-top:40px}
+
+/* ===== Nav icons ===== */
+.nav a[href="index.html"]:not(.logo)::before{content:"\26BD";margin-right:6px}
+.nav a[href="my-tickets.html"]::before{content:"\1F39F\FE0F";margin-right:6px}
