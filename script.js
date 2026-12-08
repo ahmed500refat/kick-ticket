@@ -616,6 +616,11 @@ function openUpdateProfileModal(onSaved) {
             <label for="kt-up-email">Email (Gmail)</label>
             <input type="email" id="kt-up-email" readonly style="opacity:0.75;cursor:not-allowed" />
           </div>
+          <div class="kt-field">
+            <label for="kt-up-current-pw">Current Password (required to save)</label>
+            <input type="password" id="kt-up-current-pw" required autocomplete="current-password" placeholder="Enter your password" />
+            <button type="button" id="kt-up-forgot" style="background:none;border:none;color:#38bdf8;cursor:pointer;padding:0;margin-top:6px;font-size:13px;text-decoration:underline;align-self:flex-start">نسيت كلمة السر؟</button>
+          </div>
           <div id="kt-up-err" style="color:#FCA5A5;font-size:13px;min-height:16px"></div>
           <div class="row" style="justify-content:flex-end;gap:8px;margin-top:4px">
             <button type="button" class="btn sm alt" id="kt-up-cancel">Cancel</button>
@@ -633,6 +638,16 @@ function openUpdateProfileModal(onSaved) {
   const emailInput = modal.querySelector('#kt-up-email');
   const errBox = modal.querySelector('#kt-up-err');
   const form = modal.querySelector('#kt-up-form');
+  const currentPwInput = modal.querySelector('#kt-up-current-pw');
+  currentPwInput.value = '';
+  if (typeof attachPasswordEyeToggle === 'function' && !currentPwInput.dataset.eye) {
+    currentPwInput.dataset.eye = '1';
+    try { attachPasswordEyeToggle(currentPwInput); } catch (_) {}
+  }
+  modal.querySelector('#kt-up-forgot').onclick = () => {
+    localStorage.setItem('returnTo', getCurrentPageName() || 'index.html');
+    window.location.href = 'login.html?forgot=1';
+  };
 
   nameInput.value = user.name || '';
   userInput.value = user.username || '';
@@ -665,7 +680,16 @@ function openUpdateProfileModal(onSaved) {
       phone: updatedPhone
     };
 
+    const currentPassword = currentPwInput.value;
+    if (!currentPassword) {
+      errBox.textContent = 'اكتب كلمة السر الحالية علشان تحفظ التعديلات.';
+      currentPwInput.focus();
+      return;
+    }
+
     if (!isAdminUser(user) && !isGateStaffUser(user)) {
+      const saveBtn = modal.querySelector('#kt-up-save');
+      saveBtn.disabled = true;
       try {
         const res = await apiRequest('/profile', {
           method: 'PUT',
@@ -673,11 +697,26 @@ function openUpdateProfileModal(onSaved) {
             email: user.email,
             name: updatedName,
             username: updatedUsername,
-            phone: updatedPhone
+            phone: updatedPhone,
+            current_password: currentPassword
           })
         });
         if (res?.user) Object.assign(nextUser, res.user);
-      } catch (_) {}
+      } catch (err) {
+        saveBtn.disabled = false;
+        if (err.status === 403) {
+          errBox.textContent = 'كلمة السر غير صحيحة. جرّب تاني أو اضغط "نسيت كلمة السر؟".';
+          currentPwInput.select();
+        } else if (err.status === 401) {
+          errBox.textContent = 'انتهت الجلسة. سجّل دخول تاني.';
+        } else if (err.status === 400) {
+          errBox.textContent = 'اكتب كلمة السر الحالية علشان تحفظ التعديلات.';
+        } else {
+          errBox.textContent = 'حصلت مشكلة ومتحفظش التعديل. جرّب تاني.';
+        }
+        return;
+      }
+      saveBtn.disabled = false;
     }
 
     localStorage.setItem('currentUser', JSON.stringify(nextUser));
@@ -898,6 +937,12 @@ function initAuthPage() {
     };
 
     forgotLinkWrap.querySelector('#forgot-password-link').addEventListener('click', showRecoveryScreen);
+    if (new URLSearchParams(window.location.search).get('forgot') === '1') {
+      showRecoveryScreen();
+      const contactInput = recoveryView.querySelector('#fp-contact');
+      const savedUser = getCurrentUser();
+      if (contactInput && savedUser?.email && !contactInput.value) contactInput.value = savedUser.email;
+    }
     recoveryView.querySelector('#fp-back-login').addEventListener('click', showLoginScreen);
 
     sendBtn.addEventListener('click', async () => {

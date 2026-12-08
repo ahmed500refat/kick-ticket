@@ -859,6 +859,18 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 self._send_json(401, {"ok": False, "error": "Unauthorized"})
                 return
 
+            # The current password is required before any profile change
+            current_password = str(data.get("current_password") or data.get("currentPassword") or "")
+            if not current_password:
+                self._send_json(400, {"ok": False, "error": "Current password is required", "message": "Current password is required"})
+                return
+            cur.execute("SELECT password_hash FROM users WHERE id = %s", (user["id"],))
+            pw_row = cur.fetchone()
+            stored_hash = (pw_row.get("password_hash") if isinstance(pw_row, dict) else pw_row[0]) if pw_row else ""
+            if not stored_hash or not verify_password(current_password, stored_hash):
+                self._send_json(403, {"ok": False, "error": "Current password is incorrect", "message": "Current password is incorrect"})
+                return
+
             new_name = (data.get("name") or user["name"]).strip()
             new_phone = (data.get("phone") if "phone" in data else user["phone"])
             if isinstance(new_phone, str):
