@@ -44,7 +44,13 @@ const TEAM_CODES = {
   'mamelodi sundowns':      'SUN',
   'esperance':              'EST',
   'rs berkane':             'RSB',
-  'usm algier':             'USMA'
+  'usm algier':             'USMA',
+  'raja casablanca':        'RAJA',
+  'young africans':         'YANGA',
+  'al hilal omdurman':      'HILAL',
+  'horoya ac':              'HOROYA',
+  'asko kara':              'ASKO',
+  'mc alger':               'MCA'
 };
 
 function getTeamCode(name) {
@@ -55,10 +61,20 @@ function getTeamCode(name) {
   return clean || raw.toUpperCase();
 }
 
+function getTeamSlug(name) {
+  return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+}
+
+// Team logos: put files in the "logos" folder named like the slug, e.g. logos/al-ahly.png
+// If a logo file is missing, it is simply hidden and the team code shows alone.
 function renderTeamLabel(name) {
   const full = String(name || '').trim();
   const code = getTeamCode(full);
-  return `<span class="team-code" title="${esc(full)}">${esc(code)}</span>`;
+  const slug = getTeamSlug(full);
+  const logo = slug
+    ? `<img class="team-logo" src="logos/${esc(slug)}.png" alt="" loading="lazy" onerror="this.remove()">`
+    : '';
+  return `<span class="team-badge" title="${esc(full)}">${logo}<span class="team-code">${esc(code)}</span></span>`;
 }
 
 function renderMatchTitleInline(homeTeam, awayTeam) {
@@ -1128,6 +1144,13 @@ function initMatchesPage() {
   const search = document.getElementById('match-search');
   const status = document.getElementById('search-status');
   const tournamentSelect = document.getElementById('tournament-select');
+  if (tournamentSelect) {
+    const names = [...new Set(matches.map(m => m.tournament).filter(Boolean))];
+    const current = tournamentSelect.value;
+    tournamentSelect.innerHTML = '<option value="ALL">All tournaments</option>' +
+      names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+    if (names.includes(current)) tournamentSelect.value = current;
+  }
   if (!filters || !search) return;
 
   let activeFilter = 'team';
