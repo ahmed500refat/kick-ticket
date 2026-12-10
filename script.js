@@ -489,7 +489,7 @@ async function syncFromServer() {
   }
   try {
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 3500);
+    const timer = setTimeout(() => ctl.abort(), 15000);
     const data = await apiRequest('/matches', { signal: ctl.signal });
     clearTimeout(timer);
     const rawMatches = Array.isArray(data) ? data : (Array.isArray(data?.matches) ? data.matches : null);
