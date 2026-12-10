@@ -316,3 +316,7 @@ label{color:var(--muted);font-size:14px}
 .kt-logout-btn{color:#FCA5A5!important;border-color:#7f1d1d!important}
 .kt-logout-btn:hover{background:#4C1D24!important}
 @media(max-width:560px){.kt-account{padding:20px}.kt-account-grid{grid-template-columns:1fr}.kt-account-names h1{font-size:22px}.kt-account-avatar{flex-basis:56px;width:56px;height:56px;font-size:20px}}
+
+/* ===== Team logos ===== */
+.team-badge{display:inline-flex;align-items:center;gap:10px;min-width:0}
+.team-logo{width:32px;height:32px;object-fit:contain;flex:0 0 32px}
