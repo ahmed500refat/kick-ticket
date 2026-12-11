@@ -1273,7 +1273,7 @@ function initSeatsPage() {
     window.location.href = 'index.html';
     return;
   }
-  const MAX_SEATS = 6;
+  const MAX_SEATS = 4;
   let activeTier = 'FIRST';
   let activeRow = 1;
   localStorage.removeItem('selectedSeat');
@@ -1281,6 +1281,18 @@ function initSeatsPage() {
 
   // All seats the fan picked (can be in different rows / classes)
   const picked = new Map();
+
+  // Notice at the top: max 4 tickets, one payment for all of them
+  if (tierTabs && !document.getElementById('kt-limit-note')) {
+    const note = document.createElement('div');
+    note.id = 'kt-limit-note';
+    note.className = 'kt-limit-note';
+    note.textContent = L(
+      `🎟️ You can book up to ${MAX_SEATS} tickets per order. Pick all your seats, then pay once.`,
+      `🎟️ مسموح بحد أقصى ${MAX_SEATS} تذاكر في الطلب الواحد. اختار كل مقاعدك الأول وبعدين ادفع مرة واحدة.`
+    );
+    tierTabs.parentElement.insertBefore(note, tierTabs);
+  }
 
   const normSeatKey = s => normalizeSeatLabel(s).toLowerCase();
   const takenSet = new Set((match?.takenSeats || []).map(normSeatKey));

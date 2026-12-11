@@ -936,8 +936,8 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"ok": False, "error": "match_id and at least one seat are required"})
             return
 
-        if len(seats) > 6:
-            self._send_json(400, {"ok": False, "error": "You can book up to 6 seats in one order"})
+        if len(seats) > 4:
+            self._send_json(400, {"ok": False, "error": "You can book up to 4 seats in one order"})
             return
         _seen_seats = set()
         for _s in seats:

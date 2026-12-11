@@ -386,3 +386,7 @@ html.lang-ar .kt-forgot-row{text-align:left}
 html.lang-ar .kt-pw-toggle{right:auto;left:12px}
 html.lang-ar .kt-pw-wrap input{padding-right:12px!important;padding-left:42px!important}
 html.lang-ar .nav a:not(.logo)::before{margin-inline-end:0}
+
+/* ===== Max tickets notice ===== */
+.kt-limit-note{background:rgba(255,176,32,.12);border:1px solid var(--amber);color:var(--text);border-radius:12px;padding:12px 16px;font-size:14px;font-weight:600}
+html[data-theme="light"] .kt-limit-note{background:#FFF4DB}
