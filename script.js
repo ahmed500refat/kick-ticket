@@ -74,7 +74,8 @@ function renderTeamLabel(name) {
   const logo = slug
     ? `<img class="team-logo" src="logos/${esc(slug)}.png" alt="" loading="lazy" onerror="this.remove()">`
     : '';
-  return `<span class="team-badge" title="${esc(full)}">${logo}<span class="team-code">${esc(code)}</span></span>`;
+  const shown = (typeof isAr === 'function' && isAr() && AR_TEAMS[full.toLowerCase()]) || code;
+  return `<span class="team-badge" title="${esc(full)}">${logo}<span class="team-code" data-no-translate>${esc(shown)}</span></span>`;
 }
 
 function renderMatchTitleInline(homeTeam, awayTeam) {
@@ -1112,7 +1113,7 @@ function initMatchesPage() {
   const gateMode = isGateStaffUser();
   const matches = getMatches();
 
-  grid.innerHTML = matches.map(m => {
+  grid.innerHTML = matches.map((m, idx) => {
     const hCode = getTeamCode(m.homeTeam);
     const aCode = getTeamCode(m.awayTeam);
     const actionBtn = gateMode
@@ -1122,9 +1123,13 @@ function initMatchesPage() {
     <article class="card"
       data-tournament="${esc(m.tournament)}"
       data-date="${esc(m.dateLabel)}"
-      data-team="${esc(m.homeTeam)} ${esc(hCode)} vs ${esc(m.awayTeam)} ${esc(aCode)}"
-      data-venue="${esc(m.venue)}">
+      data-team="${esc(m.homeTeam)} ${esc(hCode)} vs ${esc(m.awayTeam)} ${esc(aCode)} ${esc(AR_TEAMS[String(m.homeTeam).toLowerCase()] || '')} ${esc(AR_TEAMS[String(m.awayTeam).toLowerCase()] || '')}"
+      data-venue="${esc(m.venue)}"
+      data-ts="${parseMatchTimestamp(m.dateLabel) ?? 9e15}"
+      data-sold="${Number(m.sold) || 0}"
+      data-order="${idx}">
       <div class="muted">${esc(m.tournament)} · ${esc(m.dateLabel)}</div>
+      <div class="kt-countdown" data-countdown="${esc(m.dateLabel)}"></div>
       <div class="teams">${renderTeamLabel(m.homeTeam)} <span class="muted" style="font-size:15px">vs</span> ${renderTeamLabel(m.awayTeam)}</div>
       <div class="muted">${esc(m.venue)}</div>
       ${gateMode ? '' : `<div class="muted" style="font-size:13px">1st: EGP 200 · 2nd: EGP 100 · 3rd: EGP 75</div>`}
@@ -1144,6 +1149,68 @@ function initMatchesPage() {
   const search = document.getElementById('match-search');
   const status = document.getElementById('search-status');
   const tournamentSelect = document.getElementById('tournament-select');
+  // Sort menu
+  if (filters && !document.getElementById('sort-select')) {
+    const sortSel = document.createElement('select');
+    sortSel.id = 'sort-select';
+    sortSel.className = 'kt-sort';
+    sortSel.setAttribute('aria-label', L('Sort matches', 'ترتيب الماتشات'));
+    sortSel.innerHTML = `
+      <option value="soonest">${esc(L('Soonest first', 'الأقرب موعدًا'))}</option>
+      <option value="latest">${esc(L('Latest first', 'الأبعد موعدًا'))}</option>
+      <option value="booked">${esc(L('Most booked', 'الأكثر حجزًا'))}</option>
+      <option value="team">${esc(L('Team A–Z', 'اسم الفريق أ–ي'))}</option>`;
+    const anchor = document.getElementById('tournament-select');
+    if (anchor && anchor.parentElement === filters) anchor.insertAdjacentElement('afterend', sortSel);
+    else filters.append(sortSel);
+    try { sortSel.value = localStorage.getItem('kt_sort') || 'soonest'; } catch (_) {}
+    const applySort = () => {
+      const mode = sortSel.value;
+      try { localStorage.setItem('kt_sort', mode); } catch (_) {}
+      const cards = [...grid.querySelectorAll('.card')];
+      const num = (c, k) => Number(c.dataset[k]) || 0;
+      cards.sort((a, b) => {
+        if (mode === 'latest') return num(b, 'ts') - num(a, 'ts') || num(a, 'order') - num(b, 'order');
+        if (mode === 'booked') return num(b, 'sold') - num(a, 'sold') || num(a, 'ts') - num(b, 'ts');
+        if (mode === 'team') return String(a.dataset.team).localeCompare(String(b.dataset.team), 'en') || num(a, 'ts') - num(b, 'ts');
+        return num(a, 'ts') - num(b, 'ts') || num(a, 'order') - num(b, 'order');
+      });
+      cards.forEach(c => grid.append(c));
+    };
+    sortSel.addEventListener('change', applySort);
+    applySort();
+  }
+
+  // Countdown on each card
+  const fmtCountdown = label => {
+    const ts = parseMatchTimestamp(label);
+    if (ts === null) return '';
+    const diff = ts - Date.now();
+    if (diff <= 0) return '';
+    const hasTime = /\d{1,2}:\d{2}/.test(label);
+    if (hasTime) {
+      const mins = Math.floor(diff / 60000);
+      const d = Math.floor(mins / 1440), h = Math.floor((mins % 1440) / 60), m = mins % 60;
+      const txt = d > 0 ? L(`${d}d ${h}h`, `${d} يوم ${h} ساعة`)
+        : h > 0 ? L(`${h}h ${m}m`, `${h} ساعة ${m} دقيقة`)
+        : L(`${m}m`, `${m} دقيقة`);
+      return `⏳ ${L('Starts in', 'يبدأ بعد')} ${txt}`;
+    }
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const matchDay = new Date(ts); matchDay.setHours(0, 0, 0, 0);
+    const days = Math.round((matchDay - today) / 86400000);
+    if (days <= 0) return `⏳ ${L('Today', 'النهارده')}`;
+    return `⏳ ${days === 1 ? L('Tomorrow', 'بكره') : L(`In ${days} days`, `بعد ${days} يوم`)}`;
+  };
+  const updateCountdowns = () => {
+    grid.querySelectorAll('[data-countdown]').forEach(el => {
+      const t = fmtCountdown(el.dataset.countdown);
+      if (el.textContent !== t) el.textContent = t;
+    });
+  };
+  updateCountdowns();
+  if (!window.__ktCountdownTimer) window.__ktCountdownTimer = setInterval(updateCountdowns, 30000);
+
   if (tournamentSelect) {
     const names = [...new Set(matches.map(m => m.tournament).filter(Boolean))];
     const current = tournamentSelect.value;
@@ -1206,9 +1273,14 @@ function initSeatsPage() {
     window.location.href = 'index.html';
     return;
   }
+  const MAX_SEATS = 6;
   let activeTier = 'FIRST';
   let activeRow = 1;
   localStorage.removeItem('selectedSeat');
+  localStorage.removeItem('selectedSeats');
+
+  // All seats the fan picked (can be in different rows / classes)
+  const picked = new Map();
 
   const normSeatKey = s => normalizeSeatLabel(s).toLowerCase();
   const takenSet = new Set((match?.takenSeats || []).map(normSeatKey));
@@ -1219,6 +1291,7 @@ function initSeatsPage() {
     const srv = match?.tiers?.[tierKey];
     return { ...base, price: srv?.price ?? base.price, capacity: srv?.capacity ?? base.capacity, sold: srv?.sold ?? 0, rows: srv?.rows ?? base.rows, cols: srv?.cols ?? base.cols };
   };
+  const seatPrice = seat => getTierInfo(seat.section).price;
 
   let stadiumCard = document.getElementById('kt-stadium-map');
   if (!stadiumCard && seatsContainer.parentElement) {
@@ -1262,9 +1335,6 @@ function initSeatsPage() {
         } else {
           activeTier = targetTier;
           activeRow = 1;
-          localStorage.removeItem('selectedSeat');
-          if (out) out.textContent = 'No seat selected';
-          if (continueBtn) continueBtn.disabled = true;
           renderRowsDropdown();
           renderSeatsForRow();
         }
@@ -1279,6 +1349,39 @@ function initSeatsPage() {
     });
   };
 
+  const renderSelection = () => {
+    const list = [...picked.values()];
+    const total = list.reduce((sum, seat) => sum + seatPrice(seat), 0);
+    localStorage.setItem('selectedSeats', JSON.stringify(list.map(x => x.label)));
+    if (list.length) localStorage.setItem('selectedSeat', list[0].label); else localStorage.removeItem('selectedSeat');
+
+    if (out) {
+      if (!list.length) {
+        out.textContent = L('No seat selected', 'لم يتم اختيار مقعد');
+      } else {
+        out.innerHTML = `<ul class="kt-picked">` + list.map(seat => `
+          <li>
+            <span>${esc(formatSeatDisplay(seat))} <b>· EGP ${seatPrice(seat)}</b></span>
+            <button type="button" class="kt-picked-x" data-remove="${esc(seat.label)}" aria-label="${esc(L('Remove seat', 'إزالة المقعد'))}">✕</button>
+          </li>`).join('') + `</ul>
+          <div class="kt-picked-note">${esc(L(`${list.length} of ${MAX_SEATS} seats`, `${list.length} من ${MAX_SEATS} مقاعد`))}</div>`;
+        out.querySelectorAll('[data-remove]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            picked.delete(normSeatKey(btn.dataset.remove));
+            renderSeatsForRow();
+          });
+        });
+      }
+    }
+    if (priceEl) priceEl.textContent = list.length ? `EGP ${total}` : `EGP ${getTierInfo(activeTier).price}`;
+    if (continueBtn) {
+      continueBtn.disabled = list.length === 0;
+      continueBtn.textContent = list.length > 1
+        ? L(`Hold ${list.length} seats and continue`, `احجز ${list.length} مقاعد وكمّل`)
+        : L('Hold seat and continue', 'احجز المقعد وكمّل');
+    }
+  };
+
   const renderRowsDropdown = () => {
     if (!rowSelect) return;
     const info = getTierInfo(activeTier);
@@ -1290,7 +1393,6 @@ function initSeatsPage() {
     const info = getTierInfo(activeTier);
     if (tierHeading) tierHeading.textContent = `${info.name} (EGP ${info.price})`;
     if (tierAvail) tierAvail.textContent = `${Math.max(0, info.capacity - info.sold).toLocaleString('en-US')} of ${info.capacity.toLocaleString('en-US')} tickets available`;
-    if (priceEl) priceEl.textContent = `EGP ${info.price}`;
     syncStadiumHighlight();
 
     let html = '';
@@ -1301,9 +1403,10 @@ function initSeatsPage() {
         const key = normSeatKey(label);
         const isTaken = takenSet.has(key);
         const isHeld = heldSet.has(key);
-        const cls = isTaken ? 'seat taken' : isHeld ? 'seat held' : 'seat';
+        const isPicked = picked.has(key);
+        const cls = isTaken ? 'seat taken' : isHeld ? 'seat held' : isPicked ? 'seat selected' : 'seat';
         const dis = (isTaken || isHeld) ? 'disabled' : '';
-        html += `<button aria-label="${label}" aria-pressed="false" class="${cls}" ${dis} type="button" title="${isTaken ? 'Taken seat' : `Seat ${s}`}" style="font-size:11px;font-weight:600;color:#ffffff">${s}</button>`;
+        html += `<button aria-label="${label}" aria-pressed="${isPicked}" class="${cls}" ${dis} type="button" title="${isTaken ? 'Taken seat' : `Seat ${s}`}" style="font-size:11px;font-weight:600;color:var(--seat-num,#ffffff)">${s}</button>`;
       }
       html += '</div>';
     }
@@ -1311,15 +1414,25 @@ function initSeatsPage() {
 
     seatsContainer.querySelectorAll('.seat:not(:disabled)').forEach(seat => {
       seat.addEventListener('click', () => {
-        seatsContainer.querySelectorAll('.seat.selected').forEach(s => { s.classList.remove('selected'); s.setAttribute('aria-pressed', 'false'); });
-        seat.classList.add('selected');
-        seat.setAttribute('aria-pressed', 'true');
         const label = seat.getAttribute('aria-label');
-        if (out) out.textContent = formatSeatDisplay(parseSeat(label));
-        localStorage.setItem('selectedSeat', label);
-        if (continueBtn) continueBtn.disabled = false;
+        const key = normSeatKey(label);
+        if (picked.has(key)) {
+          picked.delete(key);
+          seat.classList.remove('selected');
+          seat.setAttribute('aria-pressed', 'false');
+        } else {
+          if (picked.size >= MAX_SEATS) {
+            alert(L(`You can book up to ${MAX_SEATS} seats in one order.`, `تقدر تحجز لحد ${MAX_SEATS} مقاعد في الطلب الواحد.`));
+            return;
+          }
+          picked.set(key, parseSeat(label));
+          seat.classList.add('selected');
+          seat.setAttribute('aria-pressed', 'true');
+        }
+        renderSelection();
       });
     });
+    renderSelection();
   };
 
   if (tierTabs) {
@@ -1327,9 +1440,6 @@ function initSeatsPage() {
       btn.addEventListener('click', () => {
         activeTier = btn.dataset.tier;
         activeRow = 1;
-        localStorage.removeItem('selectedSeat');
-        if (out) out.textContent = 'No seat selected';
-        if (continueBtn) continueBtn.disabled = true;
         tierTabs.querySelectorAll('[data-tier]').forEach(b => b.setAttribute('aria-pressed', b === btn));
         renderRowsDropdown();
         renderSeatsForRow();
@@ -1340,24 +1450,28 @@ function initSeatsPage() {
   if (rowSelect) {
     rowSelect.addEventListener('change', () => {
       activeRow = Number(rowSelect.value) || 1;
-      localStorage.removeItem('selectedSeat');
-      if (out) out.textContent = 'No seat selected';
-      if (continueBtn) continueBtn.disabled = true;
       renderSeatsForRow();
     });
   }
 
   if (continueBtn) {
     continueBtn.disabled = true;
-    continueBtn.addEventListener('click', async () => {
-      const label = localStorage.getItem('selectedSeat');
-      if (!label) return;
+    continueBtn.addEventListener('click', () => {
+      if (!picked.size) return;
       window.location.href = 'checkout.html';
     });
   }
 
   renderRowsDropdown();
   renderSeatsForRow();
+}
+
+function getPickedSeats() {
+  try {
+    const arr = JSON.parse(localStorage.getItem('selectedSeats') || 'null');
+    if (Array.isArray(arr) && arr.length) return arr.map(parseSeat);
+  } catch (_) {}
+  return [parseSeat(localStorage.getItem('selectedSeat') || 'Section FIRST, Row 1, Seat 1')];
 }
 
 function initCheckoutPage() {
@@ -1369,14 +1483,25 @@ function initCheckoutPage() {
     window.location.href = 'index.html';
     return;
   }
-  const seatLabel = localStorage.getItem('selectedSeat') || 'Section FIRST, Row 1, Seat 1';
-  const seatObj = parseSeat(seatLabel);
-  const unitPrice = getSeatPrice(seatObj.label, match.basePrice);
-  const priceText = `EGP ${unitPrice}`;
+  const seatList = getPickedSeats();
+  const priceOf = seat => getSeatPrice(seat.label, match.basePrice);
+  const totalPrice = seatList.reduce((sum, seat) => sum + priceOf(seat), 0);
+  const priceText = `EGP ${totalPrice}`;
   const payBtn = form.querySelector('button[type="submit"]');
   const totalEl = document.querySelector('.card .row b');
   if (payBtn) payBtn.textContent = `Pay ${priceText}`;
   if (totalEl) totalEl.textContent = priceText;
+
+  // Short list of the chosen seats above the Pay button
+  if (payBtn && !document.getElementById('kt-order-summary')) {
+    const box = document.createElement('div');
+    box.id = 'kt-order-summary';
+    box.className = 'kt-order-summary';
+    box.innerHTML = seatList.map(seat => `
+      <div class="kt-order-line"><span>${esc(formatSeatDisplay(seat))}</span><b>EGP ${priceOf(seat)}</b></div>`).join('') +
+      (seatList.length > 1 ? `<div class="kt-order-line kt-order-total"><span>${esc(L(`Total (${seatList.length} seats)`, `الإجمالي (${seatList.length} مقاعد)`))}</span><b>${esc(priceText)}</b></div>` : '');
+    payBtn.parentElement.insertBefore(box, payBtn);
+  }
 
   const warnBox = document.querySelector('.warn');
   let seconds = 10 * 60;
@@ -1391,6 +1516,15 @@ function initCheckoutPage() {
     setInterval(tick, 1000);
   }
 
+  const markTaken = () => {
+    const matches = getMatches();
+    const idx = matches.findIndex(m => String(m.id) === String(match.id));
+    if (idx !== -1) {
+      matches[idx].takenSeats = [...new Set([...(matches[idx].takenSeats || []).map(normalizeSeatLabel), ...seatList.map(x => normalizeSeatLabel(x.label))])];
+      saveMatches(matches);
+    }
+  };
+
   form.addEventListener('submit', async event => {
     event.preventDefault();
     const user = getCurrentUser();
@@ -1404,27 +1538,28 @@ function initCheckoutPage() {
           method: 'POST',
           body: JSON.stringify({
             matchId: match.id,
-            seat: seatObj.label,
+            seats: seatList.map(seat => ({
+              section: seat.section,
+              row_no: Number(seat.row) || 1,
+              seat_no: Number(seat.seat) || 1,
+              holder_name: cardHolder || user?.name || 'Fan'
+            })),
             cardHolder: cardHolder || user?.name || 'Fan',
             cardLast4: digits.slice(-4),
             userEmail: user?.email || ''
           })
         });
-        const firstSrvTicket = Array.isArray(res?.tickets) ? res.tickets[0] : (res?.ticket || res);
-        if (!firstSrvTicket?.code) {
+        const srvTickets = Array.isArray(res?.tickets) ? res.tickets : (res?.ticket ? [res.ticket] : (res?.code ? [res] : []));
+        if (!srvTickets.length || !srvTickets[0]?.code) {
           throw new Error('لم يتم استلام كود التذكرة من السيرفر');
         }
-        const savedTicket = normalizeServerTicket(firstSrvTicket, match, user, cardHolder);
-        saveTickets([savedTicket, ...getTickets().filter(t => t.code !== savedTicket.code)]);
-        localStorage.setItem('activeTicketCode', savedTicket.code);
-
-        const matches = getMatches();
-        const idx = matches.findIndex(m => String(m.id) === String(match.id));
-        if (idx !== -1) {
-          matches[idx].takenSeats = [...new Set([...(matches[idx].takenSeats || []).map(normalizeSeatLabel), normalizeSeatLabel(seatObj.label)])];
-          saveMatches(matches);
-        }
-
+        const savedTickets = srvTickets.map(t => normalizeServerTicket(t, match, user, cardHolder));
+        const codes = new Set(savedTickets.map(t => t.code));
+        saveTickets([...savedTickets, ...getTickets().filter(t => !codes.has(t.code))]);
+        localStorage.setItem('activeTicketCode', savedTickets[0].code);
+        localStorage.setItem('activeOrderCodes', JSON.stringify(savedTickets.map(t => t.code)));
+        localStorage.removeItem('selectedSeats');
+        markTaken();
         window.location.href = 'ticket.html';
         return;
       } catch (e) {
@@ -1435,56 +1570,162 @@ function initCheckoutPage() {
       }
     }
 
-    const code = `KT-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
-    const newTicket = {
-      code, matchId: match.id, matchTitle: `${match.homeTeam} vs ${match.awayTeam}`,
+    const newTickets = seatList.map(seat => ({
+      code: `KT-${Math.random().toString(36).substring(2, 8).toUpperCase()}`,
+      matchId: match.id, matchTitle: `${match.homeTeam} vs ${match.awayTeam}`,
       details: `${match.tournament} · ${match.dateLabel}`, venue: match.venue,
-      seat: seatObj.label, seatDisplay: formatSeatDisplay(seatObj),
-      holderName: cardHolder || user?.name || 'Fan', price: unitPrice, status: 'Valid'
-    };
-    saveTickets([newTicket, ...getTickets()]);
-    localStorage.setItem('activeTicketCode', code);
+      seat: seat.label, seatDisplay: formatSeatDisplay(seat),
+      holderName: cardHolder || user?.name || 'Fan', price: priceOf(seat), status: 'Valid'
+    }));
+    saveTickets([...newTickets, ...getTickets()]);
+    localStorage.setItem('activeTicketCode', newTickets[0].code);
+    localStorage.setItem('activeOrderCodes', JSON.stringify(newTickets.map(t => t.code)));
+    localStorage.removeItem('selectedSeats');
 
     const matches = getMatches();
     const idx = matches.findIndex(m => String(m.id) === String(match.id));
     if (idx !== -1) {
-      matches[idx].sold = (Number(matches[idx].sold) || 0) + 1;
-      if (matches[idx].tiers?.[seatObj.section]) matches[idx].tiers[seatObj.section].sold = (Number(matches[idx].tiers[seatObj.section].sold) || 0) + 1;
-      matches[idx].takenSeats = [...new Set([...(matches[idx].takenSeats || []).map(normalizeSeatLabel), normalizeSeatLabel(seatObj.label)])];
+      matches[idx].sold = (Number(matches[idx].sold) || 0) + seatList.length;
+      seatList.forEach(seat => {
+        if (matches[idx].tiers?.[seat.section]) matches[idx].tiers[seat.section].sold = (Number(matches[idx].tiers[seat.section].sold) || 0) + 1;
+      });
+      matches[idx].takenSeats = [...new Set([...(matches[idx].takenSeats || []).map(normalizeSeatLabel), ...seatList.map(x => normalizeSeatLabel(x.label))])];
       saveMatches(matches);
     }
     window.location.href = 'ticket.html';
   });
 }
 
+function loadExternalScript(url) {
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[src="${url}"]`);
+    if (existing && existing.dataset.loaded === '1') return resolve();
+    const el = existing || document.createElement('script');
+    el.onload = () => { el.dataset.loaded = '1'; resolve(); };
+    el.onerror = () => reject(new Error('Could not load ' + url));
+    if (!existing) { el.src = url; document.head.append(el); }
+  });
+}
+
+async function captureElementToCanvas(el) {
+  await loadExternalScript('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js');
+  const bg = getComputedStyle(document.body).backgroundColor || '#0B1F3A';
+  return window.html2canvas(el, { backgroundColor: bg, scale: 2, useCORS: true, logging: false });
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
 function initTicketPage() {
   const box = document.querySelector('.ticket-box');
   if (!box) return;
+
+  const renderTicket = ticket => {
+    const titleEl = box.querySelector('[data-match-title]');
+    const detailsEl = box.querySelector('[data-match-details]');
+    if (titleEl) titleEl.innerHTML = renderMatchTitleFromString(ticket.matchTitle);
+    if (detailsEl) detailsEl.textContent = `${ticket.details} · Code: ${ticket.code}`;
+
+    const qrEl = box.querySelector('#ticket-qr');
+    if (qrEl && window.renderQr) {
+      try { qrEl.innerHTML = ''; renderQr(qrEl, ticket.code); } catch (_) { qrEl.textContent = ticket.code; }
+    }
+
+    const seat = parseSeat(ticket.seat);
+    const tierName = TIER_CONFIG[seat.section]?.name || `Section ${seat.section}`;
+    box.querySelectorAll('[data-seat-section]').forEach(el => (el.textContent = tierName));
+    box.querySelectorAll('[data-seat-row]').forEach(el => (el.textContent = seat.row));
+    box.querySelectorAll('[data-seat-number]').forEach(el => (el.textContent = seat.seat));
+
+    const statusEl = box.querySelector('.row b[style]');
+    if (statusEl) {
+      statusEl.textContent = ticket.status;
+      statusEl.style.color = ticket.status === 'Used' ? 'var(--muted)' : 'var(--accent)';
+    }
+    localStorage.setItem('activeTicketCode', ticket.code);
+  };
+
   const tickets = getTickets();
   const activeCode = localStorage.getItem('activeTicketCode');
   const ticket = tickets.find(t => t.code === activeCode) || tickets[0];
   if (!ticket) return;
+  renderTicket(ticket);
 
-  const titleEl = box.querySelector('[data-match-title]');
-  const detailsEl = box.querySelector('[data-match-details]');
-  if (titleEl) titleEl.innerHTML = renderMatchTitleFromString(ticket.matchTitle);
-  if (detailsEl) detailsEl.textContent = `${ticket.details} · Code: ${ticket.code}`;
-
-  const qrEl = box.querySelector('#ticket-qr');
-  if (qrEl && window.renderQr) {
-    try { renderQr(qrEl, ticket.code); } catch (_) { qrEl.textContent = ticket.code; }
+  // Several seats were booked together -> one tab per ticket
+  let orderCodes = [];
+  try { orderCodes = JSON.parse(localStorage.getItem('activeOrderCodes') || '[]'); } catch (_) {}
+  const orderTickets = orderCodes.map(c => tickets.find(t => t.code === c)).filter(Boolean);
+  if (orderTickets.length > 1 && orderTickets.some(t => t.code === ticket.code) && !document.getElementById('kt-ticket-tabs')) {
+    const tabs = document.createElement('div');
+    tabs.id = 'kt-ticket-tabs';
+    tabs.className = 'kt-ticket-tabs';
+    tabs.innerHTML = orderTickets.map((t, i) => {
+      const seat = parseSeat(t.seat);
+      return `<button type="button" class="pill" data-tab-code="${esc(t.code)}" aria-pressed="${t.code === ticket.code}">${esc(L('Ticket', 'تذكرة'))} ${i + 1} · ${esc(L('Seat', 'مقعد'))} ${esc(seat.seat)}</button>`;
+    }).join('');
+    box.parentElement.insertBefore(tabs, box);
+    tabs.querySelectorAll('[data-tab-code]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const t = orderTickets.find(x => x.code === btn.dataset.tabCode);
+        if (!t) return;
+        tabs.querySelectorAll('[data-tab-code]').forEach(b => b.setAttribute('aria-pressed', b === btn));
+        renderTicket(t);
+      });
+    });
   }
 
-  const seat = parseSeat(ticket.seat);
-  const tierName = TIER_CONFIG[seat.section]?.name || `Section ${seat.section}`;
-  box.querySelectorAll('[data-seat-section]').forEach(el => (el.textContent = tierName));
-  box.querySelectorAll('[data-seat-row]').forEach(el => (el.textContent = seat.row));
-  box.querySelectorAll('[data-seat-number]').forEach(el => (el.textContent = seat.seat));
+  // Save buttons
+  if (!document.getElementById('kt-ticket-actions')) {
+    const actions = document.createElement('div');
+    actions.id = 'kt-ticket-actions';
+    actions.className = 'kt-ticket-actions';
+    actions.innerHTML = `
+      <button type="button" class="btn" id="kt-save-img">📷 ${esc(L('Save as image', 'حفظ كصورة'))}</button>
+      <button type="button" class="btn alt" id="kt-save-pdf">📄 ${esc(L('Save as PDF', 'حفظ كـ PDF'))}</button>
+      <div class="muted kt-ticket-msg" id="kt-ticket-msg" role="status"></div>`;
+    box.insertAdjacentElement('afterend', actions);
 
-  const statusEl = box.querySelector('.row b[style]');
-  if (statusEl) {
-    statusEl.textContent = ticket.status;
-    statusEl.style.color = ticket.status === 'Used' ? 'var(--muted)' : 'var(--accent)';
+    const msg = actions.querySelector('#kt-ticket-msg');
+    const currentCode = () => localStorage.getItem('activeTicketCode') || 'ticket';
+    const run = async (btn, fn) => {
+      btn.disabled = true;
+      msg.textContent = L('Preparing your ticket…', 'جاري تجهيز التذكرة…');
+      try {
+        await fn();
+        msg.textContent = '';
+      } catch (_) {
+        msg.textContent = L('Could not save the ticket. Check your connection and try again.', 'تعذّر حفظ التذكرة. اتأكد من الإنترنت وجرّب تاني.');
+      }
+      btn.disabled = false;
+    };
+
+    actions.querySelector('#kt-save-img').addEventListener('click', e => run(e.currentTarget, async () => {
+      const canvas = await captureElementToCanvas(box);
+      const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
+      downloadBlob(blob, `kick-ticket-${currentCode()}.png`);
+    }));
+
+    actions.querySelector('#kt-save-pdf').addEventListener('click', e => run(e.currentTarget, async () => {
+      const canvas = await captureElementToCanvas(box);
+      await loadExternalScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+      const { jsPDF } = window.jspdf;
+      const w = canvas.width, h = canvas.height;
+      const margin = 40;
+      const pdf = new jsPDF({ orientation: w > h ? 'l' : 'p', unit: 'px', format: [w + margin * 2, h + margin * 2] });
+      const rgb = (getComputedStyle(document.body).backgroundColor.match(/\d+/g) || [11, 31, 58]).slice(0, 3).map(Number);
+      pdf.setFillColor(rgb[0], rgb[1], rgb[2]);
+      pdf.rect(0, 0, w + margin * 2, h + margin * 2, 'F');
+      pdf.addImage(canvas.toDataURL('image/png'), 'PNG', margin, margin, w, h);
+      pdf.save(`kick-ticket-${currentCode()}.pdf`);
+    }));
   }
 }
 
@@ -2039,4 +2280,254 @@ document.addEventListener('DOMContentLoaded', async () => {
   } else {
     markActiveTab();
   }
+})();
+
+/* =====================================================================
+   Language (English / العربية) + Theme (dark / light)
+   ===================================================================== */
+const KT_LANG_KEY = 'kt_lang';
+const KT_THEME_KEY = 'kt_theme';
+
+function getLang() {
+  try { return localStorage.getItem(KT_LANG_KEY) === 'ar' ? 'ar' : 'en'; } catch (_) { return 'en'; }
+}
+function isAr() { return getLang() === 'ar'; }
+function L(en, ar) { return isAr() ? ar : en; }
+
+function getTheme() {
+  try {
+    const saved = localStorage.getItem(KT_THEME_KEY);
+    if (saved === 'light' || saved === 'dark') return saved;
+  } catch (_) {}
+  return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+}
+function applyTheme(theme) {
+  document.documentElement.setAttribute('data-theme', theme);
+  let meta = document.querySelector('meta[name="theme-color"]');
+  if (!meta) { meta = document.createElement('meta'); meta.name = 'theme-color'; document.head.append(meta); }
+  meta.content = theme === 'light' ? '#F4F7FB' : '#0B1F3A';
+}
+function applyLang() {
+  const root = document.documentElement;
+  root.lang = isAr() ? 'ar' : 'en';
+  root.dir = isAr() ? 'rtl' : 'ltr';
+  root.classList.toggle('lang-ar', isAr());
+  if (isAr() && !document.getElementById('kt-arabic-font')) {
+    const link = document.createElement('link');
+    link.id = 'kt-arabic-font';
+    link.rel = 'stylesheet';
+    link.href = 'https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;800&display=swap';
+    document.head.append(link);
+  }
+}
+applyTheme(getTheme());
+applyLang();
+
+const AR_TEAMS = {
+  'al ahly': 'الأهلي', 'zamalek': 'الزمالك', 'pyramids': 'بيراميدز', 'al masry': 'المصري', 'smouha': 'سموحة',
+  'zed': 'زد', 'petrojet': 'بتروجيت', 'el gouna': 'الجونة', 'abu qir fertilizers': 'أبو قير للأسمدة',
+  'asyut petroleum': 'بترول أسيوط', 'olympic el qanah': 'القناة', 'al ittihad': 'الاتحاد السكندري',
+  'wadi degla': 'وادي دجلة', 'ceramica cleopatra': 'سيراميكا كليوباترا', 'al mokawloon al arab': 'المقاولون العرب',
+  'modern sport': 'مودرن سبورت', 'enppi': 'إنبي', 'talaea el gaish': 'طلائع الجيش', 'ghazl el mahalla': 'غزل المحلة',
+  'national bank of egypt': 'البنك الأهلي', 'raja casablanca': 'الرجاء البيضاوي', 'young africans': 'يانج أفريكانز',
+  'al hilal omdurman': 'الهلال السوداني', 'horoya ac': 'هورويا', 'ismaily': 'الإسماعيلي', 'egypt': 'مصر',
+  'senegal': 'السنغال', 'mc alger': 'مولودية الجزائر', 'asko kara': 'أسكو دي كارا', 'canal sc': 'القناة'
+};
+const AR_VENUES = {
+  'Cairo International Stadium': 'استاد القاهرة الدولي', '30 June Stadium': 'استاد 30 يونيو',
+  'Khaled Bishara Stadium': 'استاد خالد بشارة', 'Suez Canal Authority Stadium': 'استاد هيئة قناة السويس',
+  'Arab Contractors Stadium': 'استاد المقاولون العرب', 'Asyut Cement Stadium': 'استاد أسمنت أسيوط',
+  'Suez Stadium': 'استاد السويس', 'Sports Authority Stadium': 'استاد جهاز الرياضة',
+  'Alexandria Stadium': 'استاد الإسكندرية', 'Borg El Arab Stadium': 'استاد برج العرب',
+  'El Salam Stadium': 'استاد السلام', 'Ghazl El Mahalla Stadium': 'استاد غزل المحلة',
+  'Air Defense Stadium': 'استاد الدفاع الجوي', 'Al Masry Club Stadium': 'استاد النادي المصري',
+  'Suez Canal Stadium': 'استاد قناة السويس'
+};
+const AR_TOURNAMENTS = {
+  'Egyptian Premier League': 'الدوري المصري الممتاز', 'CAF Champions League': 'دوري أبطال أفريقيا',
+  'CAF Confederation Cup': 'كأس الكونفدرالية الأفريقية', 'CAF Africa Cup of Nations': 'كأس الأمم الأفريقية'
+};
+const AR_DAYS = { Mon: 'الإثنين', Tue: 'الثلاثاء', Wed: 'الأربعاء', Thu: 'الخميس', Fri: 'الجمعة', Sat: 'السبت', Sun: 'الأحد' };
+
+const AR_EXACT = {
+  // navigation / general
+  'Matches': 'الماتشات', 'My Tickets': 'تذاكري', 'Login': 'تسجيل الدخول', 'Log in': 'تسجيل الدخول', 'Gate': 'البوابة',
+  'Admin': 'الإدارة', 'Logout': 'تسجيل الخروج', 'Close': 'إغلاق', 'Cancel': 'إلغاء', 'Edit': 'تعديل', 'Delete': 'حذف',
+  'Loading your account…': 'جاري تحميل حسابك…', 'vs': 'ضد',
+  // matches page
+  'Upcoming Matches': 'الماتشات القادمة', 'Search team': 'ابحث عن فريق',
+  'Search team (e.g. AHLY, ZSC)': 'ابحث عن فريق (مثال: الأهلي، الزمالك)', 'Search tournament': 'ابحث عن بطولة',
+  'Search date (e.g. 8/12 or Tue)': 'ابحث بالتاريخ (مثال: 8/12)', 'Search venue': 'ابحث عن ملعب',
+  'Tournament': 'البطولة', 'Date': 'التاريخ', 'Team': 'الفريق', 'Venue': 'الملعب', 'All tournaments': 'كل البطولات',
+  'All matches': 'كل الماتشات', 'Book tickets': 'احجز تذاكر', 'Browse matches': 'تصفّح الماتشات',
+  '1st: EGP 200 · 2nd: EGP 100 · 3rd: EGP 75': 'الأولى: 200 جنيه · الثانية: 100 جنيه · الثالثة: 75 جنيه',
+  // seats page
+  'Choose your class & seat': 'اختار الدرجة والمقعد', 'Select Row': 'اختار الصف', 'PITCH': 'الملعب',
+  'Available': 'متاح', 'Selected': 'مختار', 'Held': 'محجوز مؤقتًا', 'Taken': 'محجوز', 'Your selection': 'اختيارك',
+  'No seat selected': 'لم يتم اختيار مقعد', 'Price': 'السعر', 'Hold seat and continue': 'احجز المقعد وكمّل',
+  'The seat is locked for you during checkout': 'المقعد محجوز لك أثناء الدفع',
+  'Stadium Stand Map': 'خريطة مدرجات الاستاد', 'Click any stand to select tier': 'اضغط على أي مدرج لاختيار الدرجة',
+  '1st Class · Main VIP Side': 'الدرجة الأولى · الجانب الرئيسي VIP', '2nd Class · Opposite Stand': 'الدرجة الثانية · المدرج المقابل',
+  '3rd Class · Left': 'الدرجة الثالثة · اليسار', '3rd Class · Right': 'الدرجة الثالثة · اليمين',
+  'Taken seat': 'مقعد محجوز', 'Remove seat': 'إزالة المقعد',
+  'First Class': 'الدرجة الأولى', 'Second Class': 'الدرجة الثانية', 'Third Class': 'الدرجة الثالثة',
+  // checkout / ticket / my tickets
+  'Checkout': 'الدفع', 'Payment': 'الدفع', 'Total': 'الإجمالي', 'Card number': 'رقم الكارت', 'Card Number': 'رقم الكارت',
+  'Cardholder name': 'اسم صاحب الكارت', 'Cardholder Name': 'اسم صاحب الكارت', 'Name on card': 'الاسم على الكارت',
+  'Expiry': 'تاريخ الانتهاء', 'CVV': 'كود CVV', 'Your ticket': 'تذكرتك', 'Status': 'الحالة', 'Valid': 'صالحة', 'Used': 'مستخدمة',
+  'Section': 'الدرجة', 'Row': 'الصف', 'Seat': 'المقعد', 'Ticket Code:': 'كود التذكرة:', 'View QR': 'عرض الـ QR',
+  "You don't have any tickets yet.": 'لسه معندكش أي تذاكر.', 'Ticket verification': 'التحقق من التذاكر',
+  // login / auth
+  'Create account': 'إنشاء حساب', 'Register': 'إنشاء حساب', 'Email': 'البريد الإلكتروني', 'Password': 'كلمة السر',
+  'Full name': 'الاسم بالكامل', 'Phone': 'رقم التليفون', 'Your name': 'اسمك', 'Show / Hide password': 'إظهار / إخفاء كلمة السر',
+  // account / profile
+  'Update Profile': 'تحديث الحساب', 'Full Name': 'الاسم بالكامل', 'Username (optional)': 'اسم المستخدم (اختياري)',
+  '@username or username': '@username أو username', 'Email (Gmail)': 'الإيميل (Gmail)', 'Phone Number': 'رقم التليفون',
+  'Current Password (required to save)': 'كلمة السر الحالية (مطلوبة للحفظ)', 'Enter your password': 'اكتب كلمة السر',
+  'Save Changes': 'حفظ التعديلات', 'Please enter your name.': 'اكتب اسمك من فضلك.',
+  '✏️ Update Profile': '✏️ تحديث الحساب', '🚪 Logout': '🚪 تسجيل الخروج', '👤 Full name': '👤 الاسم بالكامل',
+  '🔖 Username': '🔖 اسم المستخدم', '📧 Email': '📧 الإيميل', '📱 Phone': '📱 التليفون',
+  '🛡️ Account type': '🛡️ نوع الحساب', '🎟️ My tickets': '🎟️ تذاكري', 'Fan': 'مشجع', 'Gate Staff': 'موظف بوابة',
+  // gate
+  'Enter or scan ticket code (e.g. KT-TALAEA-001)': 'اكتب أو امسح كود التذكرة (مثال: KT-TALAEA-001)',
+  'Scan QR Camera': 'مسح QR بالكاميرا', 'Close Camera': 'إغلاق الكاميرا', 'Point camera at fan QR': 'وجّه الكاميرا على الـ QR بتاع المشجع',
+  'Verify': 'تحقق', 'Used · Already scanned': 'مستخدمة · اتمسحت قبل كده', 'Used · Entry confirmed': 'مستخدمة · تم تأكيد الدخول',
+  'Camera not available in this browser (use localhost or HTTPS).': 'الكاميرا مش متاحة في المتصفح ده (استخدم localhost أو HTTPS).',
+  'Could not access camera. Enter code manually.': 'مقدرناش نفتح الكاميرا. اكتب الكود يدويًا.',
+  // admin
+  'Manage matches and pricing': 'إدارة الماتشات والأسعار', 'Match': 'الماتش', 'Stadium': 'الاستاد',
+  'Tiers (1st/2nd/3rd)': 'الدرجات (1/2/3)', 'Sold / Capacity': 'المباع / السعة',
+  // page titles
+  'Choose your seat – Kick Ticket': 'اختار مقعدك – Kick Ticket', 'My Account – Kick Ticket': 'حسابي – Kick Ticket'
+};
+
+const AR_PATTERNS = [
+  [/^(\d+) upcoming matches?(?: in (.+))?$/, (m, n, t) => `${n} ماتش قادم${t ? ' في ' + trString(t) : ''}`],
+  [/^(\d+) match(?:es)? found(?: in (.+))?$/, (m, n, t) => `تم العثور على ${n} ماتش${t ? ' في ' + trString(t) : ''}`],
+  [/^([\d,]+) of ([\d,]+) tickets available$/, (m, a, b) => `المتاح ${a} من ${b} تذكرة`],
+  [/^Seat held for (\d\d:\d\d) minutes$/, (m, t) => `المقعد محجوز لك لمدة ${t} دقيقة`],
+  [/^Pay EGP ([\d,]+)$/, (m, n) => `ادفع ${n} جنيه`],
+  [/^From EGP ([\d,]+)$/, (m, n) => `ابتداءً من ${n} جنيه`],
+  [/^(First|Second|Third) Class \(EGP ([\d,]+)\)$/, (m, c, n) => `${trString(c + ' Class')} (${n} جنيه)`],
+  [/^(First|Second|Third) Class · EGP ([\d,]+)$/, (m, c, n) => `${trString(c + ' Class')} · ${n} جنيه`],
+  [/^Logout \((.*)\)$/, (m, n) => `تسجيل الخروج (${n})`],
+  [/^(.+) – Kick Ticket$/, (m, t) => `${trString(t)} – Kick Ticket`]
+];
+
+const AR_TOKEN_MAP = Object.assign({}, AR_TOURNAMENTS, AR_VENUES);
+Object.keys(AR_TEAMS).forEach(k => {
+  const eng = k.replace(/\b\w/g, c => c.toUpperCase());
+  AR_TOKEN_MAP[eng] = AR_TEAMS[k];
+});
+['Al Ahly', 'Zamalek', 'Pyramids', 'Al Masry', 'Smouha', 'ZED', 'Petrojet', 'El Gouna', 'Abu Qir Fertilizers', 'Asyut Petroleum',
+ 'Olympic El Qanah', 'Al Ittihad', 'Wadi Degla', 'Ceramica Cleopatra', 'Al Mokawloon Al Arab', 'Modern Sport', 'ENPPI',
+ 'Talaea El Gaish', 'Ghazl El Mahalla', 'National Bank of Egypt', 'Raja Casablanca', 'Young Africans', 'Al Hilal Omdurman',
+ 'Horoya AC', 'Ismaily'].forEach(n => { AR_TOKEN_MAP[n] = AR_TEAMS[n.toLowerCase()]; });
+const AR_TOKEN_RE = new RegExp('\\b(' + Object.keys(AR_TOKEN_MAP)
+  .sort((a, b) => b.length - a.length).map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')\\b', 'g');
+
+function trTokens(text) {
+  let out = text.replace(AR_TOKEN_RE, m => AR_TOKEN_MAP[m] || m);
+  out = out.replace(/\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun),(\s*\d{1,2}\/\d{1,2})/g, (m, d, rest) => `${AR_DAYS[d]}،${rest}`);
+  out = out.replace(/(\d{1,2}:\d{2})\s*(AM|PM)\b/g, (m, t, ap) => `${t} ${ap === 'AM' ? 'ص' : 'م'}`);
+  out = out.replace(/\bvs\b/g, 'ضد');
+  out = out.replace(/Time TBA/g, 'الميعاد لم يتحدد').replace(/Date TBA/g, 'التاريخ لم يتحدد');
+  out = out.replace(/\b(First|Second|Third) Class\b/g, (m, c) => AR_EXACT[c + ' Class']);
+  out = out.replace(/\bRow (\d+)/g, 'صف $1').replace(/\bSeat (\d+)/g, 'مقعد $1');
+  out = out.replace(/EGP\s*([\d,]+)/g, '$1 جنيه');
+  out = out.replace(/\bCode:/g, 'الكود:');
+  return out;
+}
+
+function trString(raw) {
+  if (!isAr() || typeof raw !== 'string' || !raw) return raw;
+  const core = raw.trim();
+  if (!core) return raw;
+  const lead = raw.slice(0, raw.indexOf(core));
+  const trail = raw.slice(raw.indexOf(core) + core.length);
+  if (Object.prototype.hasOwnProperty.call(AR_EXACT, core)) return lead + AR_EXACT[core] + trail;
+  for (const [re, fn] of AR_PATTERNS) {
+    const m = core.match(re);
+    if (m) return lead + fn(...m) + trail;
+  }
+  if (/[\u0600-\u06FF]/.test(core)) return raw;
+  return lead + trTokens(core) + trail;
+}
+
+const TR_ATTRS = ['placeholder', 'title', 'aria-label', 'alt'];
+function translateTree(root) {
+  if (!isAr() || !root) return;
+  const skip = el => el && el.closest && el.closest('script,style,noscript,textarea,[data-no-translate]');
+  if (root.nodeType === 3) {
+    if (!skip(root.parentElement)) {
+      const t = trString(root.data);
+      if (t !== root.data) root.data = t;
+    }
+    return;
+  }
+  if (root.nodeType !== 1 || skip(root)) return;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  nodes.forEach(n => {
+    if (skip(n.parentElement)) return;
+    const t = trString(n.data);
+    if (t !== n.data) n.data = t;
+  });
+  const els = [root, ...root.querySelectorAll('*')];
+  els.forEach(el => {
+    TR_ATTRS.forEach(a => {
+      const v = el.getAttribute && el.getAttribute(a);
+      if (v) { const t = trString(v); if (t !== v) el.setAttribute(a, t); }
+    });
+  });
+}
+
+function startTranslator() {
+  if (!isAr()) return;
+  translateTree(document.body);
+  const t = trString(document.title);
+  if (t !== document.title) document.title = t;
+  const obs = new MutationObserver(mutations => {
+    for (const mu of mutations) {
+      if (mu.type === 'characterData') translateTree(mu.target);
+      else if (mu.type === 'attributes') {
+        const v = mu.target.getAttribute(mu.attributeName);
+        const t = v ? trString(v) : v;
+        if (t !== v) mu.target.setAttribute(mu.attributeName, t);
+      } else mu.addedNodes.forEach(n => translateTree(n));
+    }
+  });
+  obs.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: TR_ATTRS });
+}
+
+function injectNavTools() {
+  const nav = document.querySelector('.nav');
+  if (!nav || nav.querySelector('.kt-nav-tools')) return;
+  const tools = document.createElement('div');
+  tools.className = 'kt-nav-tools';
+  const theme = getTheme();
+  tools.innerHTML = `
+    <button type="button" class="kt-tool-btn" id="kt-lang-btn" data-no-translate title="${isAr() ? 'English' : 'العربية'}" aria-label="${isAr() ? 'Switch to English' : 'التبديل إلى العربية'}">🌐 ${isAr() ? 'EN' : 'عربي'}</button>
+    <button type="button" class="kt-tool-btn" id="kt-theme-btn" data-no-translate title="${L(theme === 'dark' ? 'Light mode' : 'Dark mode', theme === 'dark' ? 'الوضع الفاتح' : 'الوضع الداكن')}" aria-label="${L('Toggle dark / light mode', 'تبديل الوضع الداكن / الفاتح')}">${theme === 'dark' ? '☀️' : '🌙'}</button>`;
+  const logo = nav.querySelector('.logo');
+  if (logo) logo.insertAdjacentElement('afterend', tools); else nav.prepend(tools);
+
+  tools.querySelector('#kt-lang-btn').addEventListener('click', () => {
+    try { localStorage.setItem(KT_LANG_KEY, isAr() ? 'en' : 'ar'); } catch (_) {}
+    window.location.reload();
+  });
+  tools.querySelector('#kt-theme-btn').addEventListener('click', e => {
+    const next = getTheme() === 'dark' ? 'light' : 'dark';
+    try { localStorage.setItem(KT_THEME_KEY, next); } catch (_) {}
+    applyTheme(next);
+    e.currentTarget.textContent = next === 'dark' ? '☀️' : '🌙';
+    e.currentTarget.title = L(next === 'dark' ? 'Light mode' : 'Dark mode', next === 'dark' ? 'الوضع الفاتح' : 'الوضع الداكن');
+  });
+}
+
+(function bootLangTheme() {
+  const go = () => { injectNavTools(); startTranslator(); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go);
+  else go();
 })();

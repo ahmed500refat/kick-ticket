@@ -936,6 +936,17 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"ok": False, "error": "match_id and at least one seat are required"})
             return
 
+        if len(seats) > 6:
+            self._send_json(400, {"ok": False, "error": "You can book up to 6 seats in one order"})
+            return
+        _seen_seats = set()
+        for _s in seats:
+            _key = (str(_s.get("section") or "").upper(), str(_s.get("row_no") or 1), str(_s.get("seat_no") or 1))
+            if _key in _seen_seats:
+                self._send_json(400, {"ok": False, "error": "The same seat was selected twice"})
+                return
+            _seen_seats.add(_key)
+
         conn = None
         try:
             conn = get_db_connection()
