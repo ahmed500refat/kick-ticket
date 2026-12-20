@@ -1280,11 +1280,16 @@ function initSeatsPage() {
   const MAX_SEATS = 4;
   let activeTier = 'FIRST';
   let activeRow = 1;
-  localStorage.removeItem('selectedSeat');
-  localStorage.removeItem('selectedSeats');
-
-  // All seats the fan picked (can be in different rows / classes)
-  const picked = new Map();
+  // All seats the fan picked (can be in different rows / classes).
+  // The page runs this function twice (before and after loading data from the server),
+  // so the picked seats are kept outside the function and are not lost on the second run.
+  if (window.__ktPickedMatchId !== String(match.id)) {
+    window.__ktPicked = new Map();
+    window.__ktPickedMatchId = String(match.id);
+    localStorage.removeItem('selectedSeat');
+    localStorage.removeItem('selectedSeats');
+  }
+  const picked = window.__ktPicked;
 
   // Notice at the top: max 4 tickets, one payment for all of them
   if (tierTabs && !document.getElementById('kt-limit-note')) {
@@ -1483,29 +1488,29 @@ function initSeatsPage() {
 
   if (tierTabs) {
     tierTabs.querySelectorAll('[data-tier]').forEach(btn => {
-      btn.addEventListener('click', () => {
+      btn.onclick = () => {
         activeTier = btn.dataset.tier;
         activeRow = 1;
         tierTabs.querySelectorAll('[data-tier]').forEach(b => b.setAttribute('aria-pressed', b === btn));
         renderRowsDropdown();
         renderSeatsForRow();
-      });
+      };
     });
   }
 
   if (rowSelect) {
-    rowSelect.addEventListener('change', () => {
+    rowSelect.onchange = () => {
       activeRow = Number(rowSelect.value) || 1;
       renderSeatsForRow();
-    });
+    };
   }
 
   if (continueBtn) {
-    continueBtn.disabled = true;
-    continueBtn.addEventListener('click', () => {
+    continueBtn.disabled = picked.size === 0;
+    continueBtn.onclick = () => {
       if (!picked.size) return;
       window.location.href = 'checkout.html';
-    });
+    };
   }
 
   renderRowsDropdown();
