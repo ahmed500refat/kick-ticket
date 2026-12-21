@@ -439,3 +439,13 @@ html.lang-ar .kt-back-link span{direction:rtl}
 /* My Tickets icon is now an inline SVG (see KT_ICONS.tickets) */
 .nav a[href="my-tickets.html"]::before{content:none!important;display:none!important}
 .kt-nav-icon{flex:0 0 26px;width:26px;height:26px}
+
+/* ===== English cards: team names must fit next to the logos ===== */
+.teams{gap:6px;font-size:18px}
+.teams .team-badge{gap:8px}
+.teams .team-logo{width:28px;height:28px;flex:0 0 28px}
+.teams .team-code{white-space:nowrap}
+.teams .team-code-long{font-size:15px;letter-spacing:0}
+html.lang-ar .teams{font-size:18px}
+html.lang-ar .teams .team-code-long{font-size:17px}
+html.lang-ar .teams .team-code{white-space:normal}
