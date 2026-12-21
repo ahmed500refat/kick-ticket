@@ -805,6 +805,15 @@ function initAccountPage() {
   let ticketsCount = 0;
   try { ticketsCount = (getTickets() || []).length; } catch (_) {}
 
+  if (!document.getElementById('kt-back-home')) {
+    const back = document.createElement('div');
+    back.className = 'kt-back-row';
+    back.innerHTML = `<a id="kt-back-home" class="kt-back-link" href="index.html" aria-label="${esc(L('Back to home', 'الرجوع للرئيسية'))}">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>${esc(L('Home', 'الرئيسية'))}</span></a>`;
+    box.parentElement.insertBefore(back, box);
+  }
+
   box.innerHTML = `
     <div class="kt-account-head">
       <span class="kt-account-avatar">${esc(getUserInitials(user))}</span>
@@ -2322,6 +2331,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (page === 'login.html') {
     document.documentElement.classList.add('auth-only');
   }
+  if (page === 'account.html') {
+    document.documentElement.classList.add('account-view');
+  }
 })();
 
 /* ===== Mark the current page tab in the nav ===== */
@@ -2564,6 +2576,7 @@ const KT_ICONS = {
   moon: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M20.2 14.6A8.6 8.6 0 0 1 9.4 3.8a.7.7 0 0 0-.9-.9 9.6 9.6 0 1 0 12.6 12.6.7.7 0 0 0-.9-.9z"/></svg>',
   sun: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="4.4" fill="currentColor"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5.3 5.3l1.9 1.9M16.8 16.8l1.9 1.9M18.7 5.3l-1.9 1.9M7.2 16.8l-1.9 1.9"/></g></svg>',
   globe: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M11 .9a10.1 10.1 0 1 0 5.7 18.4l3.3 2.6a.8.8 0 0 0 1.3-.8l-1-4.1A10.1 10.1 0 0 0 11 .9z"/><g fill="none" stroke="var(--tool-cut, #14305A)" stroke-width="1.3" stroke-linecap="round"><circle cx="11" cy="11" r="5.6"/><ellipse cx="11" cy="11" rx="2.5" ry="5.6"/><path d="M5.4 11h11.2M6.3 8h9.4M6.3 14h9.4"/></g></svg>',
+  tickets: '<svg class="kt-nav-icon" viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><g transform="rotate(-45 16 15)" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 9.5h20a1.5 1.5 0 0 1 1.5 1.5v3a2.5 2.5 0 0 0 0 5v3a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 22v-3a2.5 2.5 0 0 0 0-5v-3A1.5 1.5 0 0 1 6 9.5z"/></g><g stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" style="fill:var(--bg)"><path d="M5.5 14.5h21a1.5 1.5 0 0 1 1.5 1.5v3a2.5 2.5 0 0 0 0 5v3a1.5 1.5 0 0 1-1.5 1.5h-21A1.5 1.5 0 0 1 4 27v-3a2.5 2.5 0 0 0 0-5v-3a1.5 1.5 0 0 1 1.5-1.5z"/><path d="M12 17v8" fill="none" stroke-dasharray="1.2 2.6"/></g></svg>',
   funnel: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M3.6 4.5A1 1 0 0 1 4.4 3h15.2a1 1 0 0 1 .8 1.6L14.5 12v6.2a1 1 0 0 1-.5.9l-3 1.7a1 1 0 0 1-1.5-.9V12L3.6 4.5z"/></svg>'
 };
 
@@ -2580,6 +2593,10 @@ function injectNavTools() {
     <button type="button" class="kt-tool-btn" id="kt-theme-btn" data-no-translate title="${themeTitle(theme)}" aria-label="${L('Toggle dark / light mode', 'تبديل الوضع الداكن / الفاتح')}">${themeIcon(theme)}</button>`;
   const logo = nav.querySelector('.logo');
   if (logo) logo.insertAdjacentElement('afterend', tools); else nav.prepend(tools);
+
+  // "My Tickets" icon: two tickets, one straight and one tilted
+  const ticketsLink = nav.querySelector('a[href="my-tickets.html"]');
+  if (ticketsLink && !ticketsLink.querySelector('.kt-nav-icon')) ticketsLink.insertAdjacentHTML('afterbegin', KT_ICONS.tickets);
 
   tools.querySelector('#kt-lang-btn').addEventListener('click', () => {
     try { localStorage.setItem(KT_LANG_KEY, isAr() ? 'en' : 'ar'); } catch (_) {}
