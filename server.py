@@ -9,7 +9,7 @@ import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -18,6 +18,11 @@ import mysql.connector
 from mysql.connector import Error as MySQLError
 
 BASE_DIR = Path(__file__).resolve().parent
+_USERS_HAS_USERNAME_CACHE: bool | None = None
+
+
+def utc_now_naive() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def get_db_connection():
@@ -38,9 +43,26 @@ def get_db_connection():
         "charset": "utf8mb4",
     }
     if not ssl_disabled and host not in ("localhost", "127.0.0.1"):
-        conn_kwargs["ssl_verify_cert"] = False
+        ssl_ca = os.environ.get("MYSQL_SSL_CA", "").strip()
+        if ssl_ca:
+            conn_kwargs["ssl_ca"] = ssl_ca
+            conn_kwargs["ssl_verify_cert"] = True
+        else:
+            conn_kwargs["ssl_verify_cert"] = False
 
     return mysql.connector.connect(**conn_kwargs)
+
+
+def users_has_username_column(cursor) -> bool:
+    global _USERS_HAS_USERNAME_CACHE
+    if _USERS_HAS_USERNAME_CACHE is not None:
+        return _USERS_HAS_USERNAME_CACHE
+    try:
+        cursor.execute("SHOW COLUMNS FROM users LIKE 'username'")
+        _USERS_HAS_USERNAME_CACHE = cursor.fetchone() is not None
+    except Exception:
+        _USERS_HAS_USERNAME_CACHE = False
+    return _USERS_HAS_USERNAME_CACHE
 
 
 def hash_password(password: str, salt: str | None = None) -> str:
@@ -94,12 +116,8 @@ def send_email_smtp(
     body_text: str,
     html_content: str | None = None,
 ) -> tuple[bool, str]:
-    """Try Brevo API first, then Resend API, then SMTP.
-    If one provider fails, the next one is tried instead of giving up.
-    (Railway Trial/Hobby plans block SMTP, so the HTTPS APIs come first.)"""
     errors = []
 
-    # 0) Google Apps Script relay - sends from your own Gmail, no domain needed
     gas_url = os.environ.get("GAS_MAIL_URL", "").strip()
     gas_secret = os.environ.get("GAS_MAIL_SECRET", "").strip()
     if gas_url and gas_secret:
@@ -113,10 +131,8 @@ def send_email_smtp(
         ok, info = _post_json(gas_url, payload, {})
         if ok and '"ok":true' in info.replace(" ", ""):
             return True, "Sent via Gmail (Apps Script)"
-        ok = False
         errors.append(f"AppsScript {info}")
 
-    # 1) Brevo API - works without a domain (verified sender email is enough)
     brevo_key = os.environ.get("BREVO_API_KEY", "").strip()
     brevo_sender = os.environ.get("BREVO_SENDER", os.environ.get("SMTP_SENDER", "")).strip()
     if brevo_key and brevo_sender:
@@ -135,7 +151,6 @@ def send_email_smtp(
     elif brevo_key or brevo_sender:
         errors.append("Brevo skipped: needs both BREVO_API_KEY and BREVO_SENDER")
 
-    # 2) Resend API - needs a verified domain to send to other people's emails
     resend_key = os.environ.get("RESEND_API_KEY", "").strip()
     resend_sender = os.environ.get("RESEND_SENDER", "Kick Ticket <onboarding@resend.dev>").strip()
     if resend_key:
@@ -147,7 +162,6 @@ def send_email_smtp(
             return True, "Sent via Resend API"
         errors.append(f"Resend {info}")
 
-    # 3) SMTP - blocked on Railway Trial/Hobby, works locally or on Pro
     smtp_host = os.environ.get("SMTP_HOST", "").strip()
     smtp_port = int(os.environ.get("SMTP_PORT", "587"))
     smtp_login = os.environ.get("SMTP_LOGIN", "").strip()
@@ -255,12 +269,14 @@ def get_auth_user(cursor, auth_header: str | None) -> dict | None:
     if not token:
         return None
     t_hash = hash_token(token)
+    has_un = users_has_username_column(cursor)
+    select_cols = "u.id, u.name, u.username, u.email, u.phone, u.role" if has_un else "u.id, u.name, u.email, u.phone, u.role"
     cursor.execute(
-        """
-        SELECT u.id, u.name, u.email, u.phone, u.role
+        f"""
+        SELECT {select_cols}
         FROM sessions s
         JOIN users u ON u.id = s.user_id
-        WHERE s.token_hash = %s AND s.expires_at > NOW()
+        WHERE s.token_hash = %s AND s.expires_at > UTC_TIMESTAMP()
         """,
         (t_hash,),
     )
@@ -271,17 +287,18 @@ def get_auth_user(cursor, auth_header: str | None) -> dict | None:
         return {
             "id": row.get("id"),
             "name": row.get("name"),
+            "username": row.get("username") if has_un else None,
             "email": row.get("email"),
             "phone": row.get("phone"),
             "role": row.get("role"),
         }
-    return {"id": row[0], "name": row[1], "email": row[2], "phone": row[3], "role": row[4]}
+    if has_un:
+        return {"id": row[0], "name": row[1], "username": row[2], "email": row[3], "phone": row[4], "role": row[5]}
+    return {"id": row[0], "name": row[1], "username": None, "email": row[2], "phone": row[3], "role": row[4]}
 
 
 def section_price_multiplier(section: str) -> float:
     s = (section or "").strip().lower()
-    # Matches the prices shown on the site: First 200, Second 100, Third 75
-    # (when base_price is 75). Prices scale if a match has another base_price.
     if "first" in s or "1" in s or "أولى" in s or "اولى" in s:
         return 200 / 75
     if "second" in s or "2" in s or "ثانية" in s or "تانيه" in s:
@@ -322,11 +339,15 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             pass
 
     def _read_json_body(self) -> dict:
-        length = int(self.headers.get("Content-Length", "0") or "0")
+        raw_len = self.headers.get("Content-Length", "0") or "0"
+        length = int(raw_len)
         if length <= 0:
             return {}
+        if length > 1_048_576:
+            raise ValueError("Payload too large")
         raw = self.rfile.read(length)
-        return json.loads(raw.decode("utf-8"))
+        parsed = json.loads(raw.decode("utf-8"))
+        return parsed if isinstance(parsed, dict) else {}
 
     def do_OPTIONS(self):
         try:
@@ -577,6 +598,8 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             return
 
         name = (data.get("name") or "").strip()
+        raw_un = (data.get("username") or "").strip().lstrip("@")
+        username = raw_un[:60] if raw_un else None
         email = (data.get("email") or "").strip().lower()
         phone = (data.get("phone") or "").strip() or None
         password = data.get("password") or ""
@@ -589,19 +612,35 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         try:
             conn = get_db_connection()
             cur = conn.cursor()
-            cur.execute("SELECT id FROM users WHERE email = %s", (email,))
+            has_un = users_has_username_column(cur)
+
+            cur.execute("SELECT id FROM users WHERE LOWER(email) = LOWER(%s) LIMIT 1", (email,))
             if cur.fetchone():
+                cur.close()
                 self._send_json(409, {"ok": False, "error": "Email already registered"})
                 return
 
+            if has_un and username:
+                cur.execute("SELECT id FROM users WHERE LOWER(username) = LOWER(%s) LIMIT 1", (username,))
+                if cur.fetchone():
+                    cur.close()
+                    self._send_json(409, {"ok": False, "error": "Username already taken"})
+                    return
+
             pw_hash = hash_password(password)
-            cur.execute(
-                "INSERT INTO users (name, email, phone, password_hash, role) VALUES (%s, %s, %s, %s, 'fan')",
-                (name, email, phone, pw_hash),
-            )
+            if has_un:
+                cur.execute(
+                    "INSERT INTO users (name, username, email, phone, password_hash, role) VALUES (%s, %s, %s, %s, %s, 'fan')",
+                    (name, username, email, phone, pw_hash),
+                )
+            else:
+                cur.execute(
+                    "INSERT INTO users (name, email, phone, password_hash, role) VALUES (%s, %s, %s, %s, 'fan')",
+                    (name, email, phone, pw_hash),
+                )
             user_id = cur.lastrowid
             token = secrets.token_urlsafe(32)
-            expires = datetime.utcnow() + timedelta(days=14)
+            expires = utc_now_naive() + timedelta(days=14)
             cur.execute(
                 "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (%s, %s, %s)",
                 (hash_token(token), user_id, expires.strftime("%Y-%m-%d %H:%M:%S")),
@@ -613,12 +652,23 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 {
                     "ok": True,
                     "token": token,
-                    "user": {"id": user_id, "name": name, "email": email, "phone": phone, "role": "fan"},
+                    "user": {
+                        "id": user_id,
+                        "name": name,
+                        "username": username if has_un else None,
+                        "email": email,
+                        "phone": phone,
+                        "role": "fan",
+                    },
                 },
             )
         except MySQLError as exc:
             if conn:
                 conn.rollback()
+            if getattr(exc, "errno", None) == 1062:
+                msg = "Username already taken" if "username" in str(exc).lower() else "Email already registered"
+                self._send_json(409, {"ok": False, "error": msg})
+                return
             tb = traceback.format_exc()
             print(f"[REGISTER MYSQL TRACEBACK]\n{tb}", flush=True)
             self._send_json(500, {"ok": False, "error": str(exc) or repr(exc), "traceback": tb})
@@ -662,17 +712,19 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 )
 
             if not user_row or not verify_password(password, stored_pw):
+                cur.close()
                 self._send_json(401, {"ok": False, "error": "Invalid email or password"})
                 return
 
             user_id = user_row["id"]
             name = user_row.get("name") or email.split("@")[0]
+            username = user_row.get("username")
             u_email = user_row.get("email") or email
             phone = user_row.get("phone")
             role = user_row.get("role") or "fan"
 
             token = secrets.token_urlsafe(32)
-            expires = datetime.utcnow() + timedelta(days=14)
+            expires = utc_now_naive() + timedelta(days=14)
             cur.execute(
                 "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (%s, %s, %s)",
                 (hash_token(token), user_id, expires.strftime("%Y-%m-%d %H:%M:%S")),
@@ -684,7 +736,14 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 {
                     "ok": True,
                     "token": token,
-                    "user": {"id": user_id, "name": name, "email": u_email, "phone": phone, "role": role},
+                    "user": {
+                        "id": user_id,
+                        "name": name,
+                        "username": username,
+                        "email": u_email,
+                        "phone": phone,
+                        "role": role,
+                    },
                 },
             )
         except Exception as exc:
@@ -741,7 +800,7 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 """
             )
             otp_code = f"{secrets.randbelow(900000) + 100000:06d}"
-            expires = datetime.utcnow() + timedelta(minutes=3)
+            expires = utc_now_naive() + timedelta(minutes=3)
             cur.execute(
                 """
                 INSERT INTO otp_codes (email, code_hash, expires_at)
@@ -813,11 +872,12 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             conn = get_db_connection()
             cur = conn.cursor()
             cur.execute(
-                "SELECT code_hash FROM otp_codes WHERE email = %s AND expires_at > NOW()",
+                "SELECT code_hash FROM otp_codes WHERE email = %s AND expires_at > UTC_TIMESTAMP()",
                 (email,),
             )
             row = cur.fetchone()
             if not row or not hmac.compare_digest(row[0], hash_token(otp)):
+                cur.close()
                 self._send_json(400, {"ok": False, "error": "Invalid or expired OTP", "message": "رمز التحقق غير صحيح أو منتهي الصلاحية"})
                 return
 
@@ -856,37 +916,56 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             cur = conn.cursor()
             user = get_auth_user(cur, self.headers.get("Authorization"))
             if not user:
+                cur.close()
                 self._send_json(401, {"ok": False, "error": "Unauthorized"})
                 return
 
-            # The current password is required before any profile change
             current_password = str(data.get("current_password") or data.get("currentPassword") or "")
             if not current_password:
+                cur.close()
                 self._send_json(400, {"ok": False, "error": "Current password is required", "message": "Current password is required"})
                 return
             cur.execute("SELECT password_hash FROM users WHERE id = %s", (user["id"],))
             pw_row = cur.fetchone()
             stored_hash = (pw_row.get("password_hash") if isinstance(pw_row, dict) else pw_row[0]) if pw_row else ""
             if not stored_hash or not verify_password(current_password, stored_hash):
+                cur.close()
                 self._send_json(403, {"ok": False, "error": "Current password is incorrect", "message": "Current password is incorrect"})
                 return
 
+            has_un = users_has_username_column(cur)
             new_name = (data.get("name") or user["name"]).strip()
+            new_username = user.get("username")
+            if has_un and "username" in data:
+                raw_un = str(data.get("username") or "").strip().lstrip("@")
+                new_username = raw_un[:60] if raw_un else None
             new_phone = (data.get("phone") if "phone" in data else user["phone"])
             if isinstance(new_phone, str):
                 new_phone = new_phone.strip() or None
             new_password = (data.get("password") or "").strip()
 
-            if new_password:
-                cur.execute(
-                    "UPDATE users SET name = %s, phone = %s, password_hash = %s WHERE id = %s",
-                    (new_name, new_phone, hash_password(new_password), user["id"]),
-                )
+            if has_un:
+                if new_password:
+                    cur.execute(
+                        "UPDATE users SET name = %s, username = %s, phone = %s, password_hash = %s WHERE id = %s",
+                        (new_name, new_username, new_phone, hash_password(new_password), user["id"]),
+                    )
+                else:
+                    cur.execute(
+                        "UPDATE users SET name = %s, username = %s, phone = %s WHERE id = %s",
+                        (new_name, new_username, new_phone, user["id"]),
+                    )
             else:
-                cur.execute(
-                    "UPDATE users SET name = %s, phone = %s WHERE id = %s",
-                    (new_name, new_phone, user["id"]),
-                )
+                if new_password:
+                    cur.execute(
+                        "UPDATE users SET name = %s, phone = %s, password_hash = %s WHERE id = %s",
+                        (new_name, new_phone, hash_password(new_password), user["id"]),
+                    )
+                else:
+                    cur.execute(
+                        "UPDATE users SET name = %s, phone = %s WHERE id = %s",
+                        (new_name, new_phone, user["id"]),
+                    )
             conn.commit()
             cur.close()
             self._send_json(
@@ -896,12 +975,22 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                     "user": {
                         "id": user["id"],
                         "name": new_name,
+                        "username": new_username if has_un else None,
                         "email": user["email"],
                         "phone": new_phone,
                         "role": user["role"],
                     },
                 },
             )
+        except MySQLError as exc:
+            if conn:
+                conn.rollback()
+            if getattr(exc, "errno", None) == 1062:
+                self._send_json(409, {"ok": False, "error": "Username already taken"})
+                return
+            tb = traceback.format_exc()
+            print(f"[PROFILE MYSQL TRACEBACK]\n{tb}", flush=True)
+            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc), "traceback": tb})
         except Exception as exc:
             if conn:
                 conn.rollback()
@@ -958,12 +1047,14 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                     cur.execute("SELECT id, name, email, phone, role FROM users WHERE LOWER(email) = LOWER(%s) LIMIT 1", (fallback_email,))
                     user = cur.fetchone()
             if not user:
+                cur.close()
                 self._send_json(401, {"ok": False, "error": "Please log in to book tickets"})
                 return
 
             cur.execute("SELECT * FROM matches WHERE id = %s AND status = 'on_sale'", (match_id,))
             match = cur.fetchone()
             if not match:
+                cur.close()
                 self._send_json(404, {"ok": False, "error": "Match not found or not on sale"})
                 return
 
@@ -1031,23 +1122,24 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                     }
                 )
 
+            email_match = match
+            try:
+                info_cur = conn.cursor(dictionary=True)
+                info_cur.execute(
+                    "SELECT home_team, away_team, venue, date_label FROM v_matches WHERE id = %s",
+                    (match_id,),
+                )
+                email_match = info_cur.fetchone() or match
+                info_cur.close()
+            except Exception as exc:
+                print(f"[TICKET QR EMAIL] could not load match details: {exc}", flush=True)
+                email_match = match
+
             conn.commit()
             cur.close()
 
             email_sent = False
             if user.get("email"):
-                email_match = match
-                try:
-                    info_cur = conn.cursor(dictionary=True)
-                    info_cur.execute(
-                        "SELECT home_team, away_team, venue, date_label FROM v_matches WHERE id = %s",
-                        (match_id,),
-                    )
-                    email_match = info_cur.fetchone() or match
-                    info_cur.close()
-                except Exception as exc:
-                    print(f"[TICKET QR EMAIL] could not load match details: {exc}", flush=True)
-                    email_match = match
                 email_sent, _ = send_ticket_qr_email(user["email"], user["name"], email_match, created_tickets)
 
             self._send_json(
@@ -1086,6 +1178,7 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             cur = conn.cursor(dictionary=True)
             user = get_auth_user(cur, self.headers.get("Authorization"))
             if not user:
+                cur.close()
                 self._send_json(401, {"ok": False, "error": "Unauthorized"})
                 return
 
@@ -1160,16 +1253,19 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             cur = conn.cursor(dictionary=True)
             user = get_auth_user(cur, self.headers.get("Authorization"))
             if not user:
+                cur.close()
                 self._send_json(401, {"ok": False, "error": "Unauthorized"})
                 return
 
             cur.execute("SELECT * FROM tickets WHERE code = %s AND user_id = %s", (code, user["id"]))
             ticket = cur.fetchone()
             if not ticket:
+                cur.close()
                 self._send_json(404, {"ok": False, "error": "Ticket not found"})
                 return
 
             if ticket["status"] != "Valid":
+                cur.close()
                 self._send_json(400, {"ok": False, "error": f"Cannot cancel ticket with status {ticket['status']}"})
                 return
 
@@ -1313,3 +1409,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+```[cite: 3, 5]
