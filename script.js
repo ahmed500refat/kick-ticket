@@ -828,6 +828,7 @@ function initAccountPage() {
       <div class="kt-account-actions">
         <button class="btn alt kt-logout-btn" type="button" id="account-logout">🚪 Logout</button>
       </div>
+      <p class="muted" style="font-size:13px;margin-top:10px">${esc(L('Profile changes are managed by the Admin only. Gate cannot edit anything.', 'التعديل من خلال الأدمن فقط، والـ Gate لا يقدر يعدّل في أي حاجة.'))}</p>
     `
     : `
       <div class="kt-account-actions">
@@ -835,36 +836,34 @@ function initAccountPage() {
         <button class="btn alt kt-logout-btn" type="button" id="account-logout">🚪 Logout</button>
       </div>
     `;
-box.innerHTML = `
-  <div class="kt-account-head">
-    <span class="kt-account-avatar">${esc(isGate ? 'G' : getUserInitials(user))}</span>
-    <div class="kt-account-names">
-      <h1>${esc(headingText)}</h1>
-      ${!isGate && !isAdmin && username ? `<span class="muted">${esc(username)}</span>` : ''}
+
+  box.innerHTML = `
+    <div class="kt-account-head">
+      <span class="kt-account-avatar">${esc(isGate ? 'G' : getUserInitials(user))}</span>
+      <div class="kt-account-names">
+        <h1>${esc(headingText)}</h1>
+        ${!isGate && !isAdmin && username ? `<span class="muted">${esc(username)}</span>` : ''}
+      </div>
     </div>
-  </div>
 
-  <div class="kt-account-grid">
-    ${gridItems}
-  </div>
+    <div class="kt-account-grid">
+      ${gridItems}
+    </div>
 
-  ${actionsHtml}
-`;
+    ${actionsHtml}
+  `;
 
-const updateBtn = box.querySelector('#account-update');
-if (updateBtn) {
-  updateBtn.addEventListener('click', () => {
-    openUpdateProfileModal(() => {
-      updateNavbarAuth();
-      initAccountPage();
+  const updateBtn = box.querySelector('#account-update');
+  if (updateBtn) {
+    updateBtn.addEventListener('click', () => {
+      openUpdateProfileModal(() => {
+        updateNavbarAuth();
+        initAccountPage();
+      });
     });
-  });
+  }
+  box.querySelector('#account-logout').addEventListener('click', performLogout);
 }
-box.querySelector('#account-logout').addEventListener('click', performLogout);
-  
-}
-
-
 
 function updateNavbarAuth() {
   const nav = document.querySelector('.nav');
