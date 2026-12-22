@@ -864,15 +864,6 @@ function applyMatchAndSeatBindings() {
 }
 
 function initAuthPage() {
-  document.querySelectorAll('.tabs button').forEach(tab => {
-    tab.addEventListener('click', () => {
-      document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', b === tab));
-      document.querySelectorAll('[data-reg]').forEach(el => (el.hidden = tab.dataset.tab !== 'register'));
-      const go = document.getElementById('auth-go');
-      if (go) go.textContent = tab.dataset.tab === 'register' ? 'Create account' : 'Log in';
-    });
-  });
-
   const authForm = document.querySelector('form.auth');
   if (!authForm) return;
 
@@ -881,6 +872,21 @@ function initAuthPage() {
   errEl.setAttribute('role', 'alert');
   errEl.style.cssText = 'color:#FCA5A5;margin:0;font-size:14px';
   document.getElementById('auth-go')?.before(errEl);
+
+  const syncAuthTabState = tabName => {
+    const isRegister = tabName === 'register';
+    document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === tabName));
+    document.querySelectorAll('[data-reg]').forEach(el => (el.hidden = !isRegister));
+    const forgotRow = document.querySelector('.kt-forgot-row');
+    if (forgotRow) forgotRow.hidden = isRegister;
+    errEl.textContent = '';
+    const go = document.getElementById('auth-go');
+    if (go) go.textContent = isRegister ? 'Create account' : 'Log in';
+  };
+
+  document.querySelectorAll('.tabs button').forEach(tab => {
+    tab.addEventListener('click', () => syncAuthTabState(tab.dataset.tab));
+  });
 
   const pwInput = document.getElementById('pw');
   if (pwInput) attachPasswordEyeToggle(pwInput);
@@ -891,6 +897,9 @@ function initAuthPage() {
     forgotLinkWrap.innerHTML = `<button type="button" id="forgot-password-link" style="background:none;border:none;color:#38bdf8;cursor:pointer;padding:0;font-size:13px;text-decoration:underline">نسيت كلمة السر؟ (OTP)</button>`;
     const pwContainer = pwInput.closest('.kt-pw-wrap') || pwInput;
     pwContainer.insertAdjacentElement('afterend', forgotLinkWrap);
+
+    const activeTab = document.querySelector('.tabs button[aria-selected="true"]')?.dataset.tab || 'login';
+    forgotLinkWrap.hidden = activeTab === 'register';
 
     const recoveryView = document.createElement('div');
     recoveryView.id = 'forgot-password-view';
@@ -985,7 +994,7 @@ function initAuthPage() {
       recoveryView.hidden = true;
       authForm.hidden = false;
       if (tabsBar) tabsBar.hidden = false;
-      errEl.textContent = '';
+      syncAuthTabState('login');
     };
 
     forgotLinkWrap.querySelector('#forgot-password-link').addEventListener('click', showRecoveryScreen);
@@ -1061,6 +1070,7 @@ function initAuthPage() {
     const email = document.getElementById('em')?.value?.trim() || '';
     const password = document.getElementById('pw')?.value || '';
     const name = document.getElementById('fn')?.value?.trim() || email.split('@')[0] || 'Fan';
+    const username = document.getElementById('un')?.value?.trim().replace(/^@+/, '') || '';
     const phone = document.getElementById('ph')?.value?.trim() || '';
 
     if (!email || !password) {
@@ -1095,16 +1105,19 @@ function initAuthPage() {
     }
 
     try {
+      const payload = mode === 'register'
+        ? { name, username: username || null, email, phone, password }
+        : { email, password };
       const res = await apiRequest(mode === 'register' ? '/auth/register' : '/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ name, email, phone, password })
+        body: JSON.stringify(payload)
       });
       localStorage.removeItem('gateSession');
       if (res.token) {
         localStorage.setItem('authToken', res.token);
       }
       localStorage.setItem('currentUser', JSON.stringify({
-        ...(res.user || { name, email, phone }),
+        ...(res.user || { name, username: username || null, email, phone }),
         isAdmin: false,
         isGateStaff: false
       }));
@@ -1159,7 +1172,6 @@ function initMatchesPage() {
   const search = document.getElementById('match-search');
   const status = document.getElementById('search-status');
   const tournamentSelect = document.getElementById('tournament-select');
-  // Sort menu
   if (filters && !document.getElementById('sort-select')) {
     const sortSel = document.createElement('select');
     sortSel.id = 'sort-select';
@@ -1195,7 +1207,6 @@ function initMatchesPage() {
     applySort();
   }
 
-  // Countdown on each card
   const fmtCountdown = label => {
     const ts = parseMatchTimestamp(label);
     if (ts === null) return '';
@@ -1290,9 +1301,6 @@ function initSeatsPage() {
   const MAX_SEATS = 4;
   let activeTier = 'FIRST';
   let activeRow = 1;
-  // All seats the fan picked (can be in different rows / classes).
-  // The page runs this function twice (before and after loading data from the server),
-  // so the picked seats are kept outside the function and are not lost on the second run.
   if (window.__ktPickedMatchId !== String(match.id)) {
     window.__ktPicked = new Map();
     window.__ktPickedMatchId = String(match.id);
@@ -1301,7 +1309,6 @@ function initSeatsPage() {
   }
   const picked = window.__ktPicked;
 
-  // Notice at the top: max 4 tickets, one payment for all of them
   if (tierTabs && !document.getElementById('kt-limit-note')) {
     const note = document.createElement('div');
     note.id = 'kt-limit-note';
@@ -1553,7 +1560,6 @@ function initCheckoutPage() {
   if (payBtn) payBtn.textContent = `Pay ${priceText}`;
   if (totalEl) totalEl.textContent = priceText;
 
-  // Short list of the chosen seats above the Pay button
   if (payBtn && !document.getElementById('kt-order-summary')) {
     const box = document.createElement('div');
     box.id = 'kt-order-summary';
@@ -1721,7 +1727,6 @@ function initTicketPage() {
   if (!active) return;
   firstBox.dataset.ktReady = '1';
 
-  // Tickets booked together in one order -> one ticket (with its own QR) for each seat
   let orderCodes = [];
   try { orderCodes = JSON.parse(localStorage.getItem('activeOrderCodes') || '[]'); } catch (_) {}
   let list = orderCodes.map(c => tickets.find(t => t.code === c)).filter(Boolean);
@@ -2263,7 +2268,7 @@ function startAutoExpiryWatcher() {
         saveMatches(active);
         if (document.getElementById('matches-grid')) initMatchesPage();
         if (document.getElementById('admin-matches-section')) initAdminPage();
-  initAccountPage();
+        initAccountPage();
       }
     } catch (_) {}
   }, 15000);
@@ -2300,17 +2305,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     enableMobilePinchAndPan();
     document.getElementById('mobileZoomBar')?.remove();
 
-    // Clear any old zoom/transform that pushed the page sideways
     const main = document.querySelector('main');
     if (main) {
       main.style.zoom = '';
       main.style.transform = 'none';
     }
 
-    // Start at the left edge so nothing is hidden
     requestAnimationFrame(() => {
       window.scrollTo(0, window.scrollY);
-      // Centre the seat map inside its own box if it is wider than the screen
       const seats = document.getElementById('seats-container') || document.querySelector('.seats');
       if (seats && seats.scrollWidth > seats.clientWidth) {
         seats.scrollLeft = (seats.scrollWidth - seats.clientWidth) / 2;
@@ -2318,14 +2320,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // Run once on load only. No resize listener, so the page never
-  // snaps back while you are zooming or moving it with your fingers.
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', setupMobileView);
   } else {
     setupMobileView();
   }
 })();
+
 /* ===== Login page: show only the login/register form ===== */
 (function () {
   const page = window.location.pathname.split('/').pop() || 'index.html';
@@ -2422,18 +2423,15 @@ const AR_TOURNAMENTS = {
 const AR_DAYS = { Mon: 'الإثنين', Tue: 'الثلاثاء', Wed: 'الأربعاء', Thu: 'الخميس', Fri: 'الجمعة', Sat: 'السبت', Sun: 'الأحد' };
 
 const AR_EXACT = {
-  // navigation / general
   'Matches': 'الماتشات', 'My Tickets': 'تذاكري', 'Login': 'تسجيل الدخول', 'Log in': 'تسجيل الدخول', 'Gate': 'البوابة',
   'Admin': 'الإدارة', 'Logout': 'تسجيل الخروج', 'Close': 'إغلاق', 'Cancel': 'إلغاء', 'Edit': 'تعديل', 'Delete': 'حذف',
   'Loading your account…': 'جاري تحميل حسابك…', 'vs': 'ضد',
-  // matches page
   'Upcoming Matches': 'الماتشات القادمة', 'Search team': 'ابحث عن فريق',
   'Search team (e.g. AHLY, ZSC)': 'ابحث عن فريق (مثال: الأهلي، الزمالك)', 'Search tournament': 'ابحث عن بطولة',
   'Search date (e.g. 8/12 or Tue)': 'ابحث بالتاريخ (مثال: 8/12)', 'Search venue': 'ابحث عن ملعب',
   'Tournament': 'البطولة', 'Date': 'التاريخ', 'Team': 'الفريق', 'Venue': 'الملعب', 'All tournaments': 'كل البطولات',
   'All matches': 'كل الماتشات', 'Book tickets': 'احجز تذاكر', 'Browse matches': 'تصفّح الماتشات',
   '1st: EGP 200 · 2nd: EGP 100 · 3rd: EGP 75': 'الأولى: 200 جنيه · الثانية: 100 جنيه · الثالثة: 75 جنيه',
-  // seats page
   'Choose your class & seat': 'اختار الدرجة والمقعد', 'Select Row': 'اختار الصف', 'PITCH': 'الملعب',
   'Available': 'متاح', 'Selected': 'مختار', 'Held': 'محجوز مؤقتًا', 'Taken': 'محجوز', 'Your selection': 'اختيارك',
   'No seat selected': 'لم يتم اختيار مقعد', 'Price': 'السعر', 'Hold seat and continue': 'احجز المقعد وكمّل',
@@ -2443,33 +2441,28 @@ const AR_EXACT = {
   '3rd Class · Left': 'الدرجة الثالثة · اليسار', '3rd Class · Right': 'الدرجة الثالثة · اليمين',
   'Taken seat': 'مقعد محجوز', 'Remove seat': 'إزالة المقعد',
   'First Class': 'الدرجة الأولى', 'Second Class': 'الدرجة الثانية', 'Third Class': 'الدرجة الثالثة',
-  // checkout / ticket / my tickets
   'Checkout': 'الدفع', 'Payment': 'الدفع', 'Total': 'الإجمالي', 'Card number': 'رقم الكارت', 'Card Number': 'رقم الكارت',
   'Cardholder name': 'اسم صاحب الكارت', 'Cardholder Name': 'اسم صاحب الكارت', 'Name on card': 'الاسم على الكارت',
   'Expiry': 'تاريخ الانتهاء', 'CVV': 'كود CVV', 'Your ticket': 'تذكرتك', 'Status': 'الحالة', 'Valid': 'صالحة', 'Used': 'مستخدمة',
   'Section': 'الدرجة', 'Row': 'الصف', 'Seat': 'المقعد', 'Ticket Code:': 'كود التذكرة:', 'View QR': 'عرض الـ QR',
   "You don't have any tickets yet.": 'لسه معندكش أي تذاكر.', 'Ticket verification': 'التحقق من التذاكر',
-  // login / auth
   'Create account': 'إنشاء حساب', 'Register': 'إنشاء حساب', 'Email': 'البريد الإلكتروني', 'Password': 'كلمة السر',
   'Full name': 'الاسم بالكامل', 'Phone': 'رقم التليفون', 'Your name': 'اسمك', 'Show / Hide password': 'إظهار / إخفاء كلمة السر',
-  // account / profile
+  'Optional': 'اختياري', '(Optional)': '(اختياري)', '@username or username': '@username أو username',
   'Update Profile': 'تحديث الحساب', 'Full Name': 'الاسم بالكامل', 'Username (optional)': 'اسم المستخدم (اختياري)',
-  '@username or username': '@username أو username', 'Email (Gmail)': 'الإيميل (Gmail)', 'Phone Number': 'رقم التليفون',
+  'Email (Gmail)': 'الإيميل (Gmail)', 'Phone Number': 'رقم التليفون',
   'Current Password (required to save)': 'كلمة السر الحالية (مطلوبة للحفظ)', 'Enter your password': 'اكتب كلمة السر',
   'Save Changes': 'حفظ التعديلات', 'Please enter your name.': 'اكتب اسمك من فضلك.',
   '✏️ Update Profile': '✏️ تحديث الحساب', '🚪 Logout': '🚪 تسجيل الخروج', '👤 Full name': '👤 الاسم بالكامل',
   '🔖 Username': '🔖 اسم المستخدم', '📧 Email': '📧 الإيميل', '📱 Phone': '📱 التليفون',
   '🛡️ Account type': '🛡️ نوع الحساب', '🎟️ My tickets': '🎟️ تذاكري', 'Fan': 'مشجع', 'Gate Staff': 'موظف بوابة',
-  // gate
   'Enter or scan ticket code (e.g. KT-TALAEA-001)': 'اكتب أو امسح كود التذكرة (مثال: KT-TALAEA-001)',
   'Scan QR Camera': 'مسح QR بالكاميرا', 'Close Camera': 'إغلاق الكاميرا', 'Point camera at fan QR': 'وجّه الكاميرا على الـ QR بتاع المشجع',
   'Verify': 'تحقق', 'Used · Already scanned': 'مستخدمة · اتمسحت قبل كده', 'Used · Entry confirmed': 'مستخدمة · تم تأكيد الدخول',
   'Camera not available in this browser (use localhost or HTTPS).': 'الكاميرا مش متاحة في المتصفح ده (استخدم localhost أو HTTPS).',
   'Could not access camera. Enter code manually.': 'مقدرناش نفتح الكاميرا. اكتب الكود يدويًا.',
-  // admin
   'Manage matches and pricing': 'إدارة الماتشات والأسعار', 'Match': 'الماتش', 'Stadium': 'الاستاد',
   'Tiers (1st/2nd/3rd)': 'الدرجات (1/2/3)', 'Sold / Capacity': 'المباع / السعة',
-  // page titles
   'Choose your seat – Kick Ticket': 'اختار مقعدك – Kick Ticket', 'My Account – Kick Ticket': 'حسابي – Kick Ticket'
 };
 
@@ -2595,7 +2588,6 @@ function injectNavTools() {
   const logo = nav.querySelector('.logo');
   if (logo) logo.insertAdjacentElement('afterend', tools); else nav.prepend(tools);
 
-  // "My Tickets" icon: two tickets, one straight and one tilted
   const ticketsLink = nav.querySelector('a[href="my-tickets.html"]');
   if (ticketsLink && !ticketsLink.querySelector('.kt-nav-icon')) ticketsLink.insertAdjacentHTML('afterbegin', KT_ICONS.tickets);
 
