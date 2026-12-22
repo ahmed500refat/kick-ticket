@@ -9,7 +9,7 @@ import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from email.message import EmailMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -18,11 +18,7 @@ import mysql.connector
 from mysql.connector import Error as MySQLError
 
 BASE_DIR = Path(__file__).resolve().parent
-_USERS_HAS_USERNAME_CACHE: bool | None = None
-
-
-def utc_now_naive() -> datetime:
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+_USERS_HAS_USERNAME = None
 
 
 def get_db_connection():
@@ -43,26 +39,21 @@ def get_db_connection():
         "charset": "utf8mb4",
     }
     if not ssl_disabled and host not in ("localhost", "127.0.0.1"):
-        ssl_ca = os.environ.get("MYSQL_SSL_CA", "").strip()
-        if ssl_ca:
-            conn_kwargs["ssl_ca"] = ssl_ca
-            conn_kwargs["ssl_verify_cert"] = True
-        else:
-            conn_kwargs["ssl_verify_cert"] = False
+        conn_kwargs["ssl_verify_cert"] = False
 
     return mysql.connector.connect(**conn_kwargs)
 
 
-def users_has_username_column(cursor) -> bool:
-    global _USERS_HAS_USERNAME_CACHE
-    if _USERS_HAS_USERNAME_CACHE is not None:
-        return _USERS_HAS_USERNAME_CACHE
+def has_username_column(cursor) -> bool:
+    global _USERS_HAS_USERNAME
+    if _USERS_HAS_USERNAME is not None:
+        return _USERS_HAS_USERNAME
     try:
         cursor.execute("SHOW COLUMNS FROM users LIKE 'username'")
-        _USERS_HAS_USERNAME_CACHE = cursor.fetchone() is not None
+        _USERS_HAS_USERNAME = cursor.fetchone() is not None
     except Exception:
-        _USERS_HAS_USERNAME_CACHE = False
-    return _USERS_HAS_USERNAME_CACHE
+        _USERS_HAS_USERNAME = False
+    return _USERS_HAS_USERNAME
 
 
 def hash_password(password: str, salt: str | None = None) -> str:
@@ -110,25 +101,12 @@ def _post_json(url: str, payload: dict, headers: dict) -> tuple[bool, str]:
         return False, f"error: {exc}"
 
 
-def send_email_smtp(
-    to_email: str,
-    subject: str,
-    body_text: str,
-    html_content: str | None = None,
-) -> tuple[bool, str]:
+def send_email_smtp(to_email: str, subject: str, body_text: str, html_content: str | None = None) -> tuple[bool, str]:
     errors = []
-
     gas_url = os.environ.get("GAS_MAIL_URL", "").strip()
     gas_secret = os.environ.get("GAS_MAIL_SECRET", "").strip()
     if gas_url and gas_secret:
-        payload = {
-            "secret": gas_secret,
-            "to": to_email,
-            "subject": subject,
-            "text": body_text,
-            "html": html_content or "",
-        }
-        ok, info = _post_json(gas_url, payload, {})
+        ok, info = _post_json(gas_url, {"secret": gas_secret, "to": to_email, "subject": subject, "text": body_text, "html": html_content or ""}, {})
         if ok and '"ok":true' in info.replace(" ", ""):
             return True, "Sent via Gmail (Apps Script)"
         errors.append(f"AppsScript {info}")
@@ -136,12 +114,7 @@ def send_email_smtp(
     brevo_key = os.environ.get("BREVO_API_KEY", "").strip()
     brevo_sender = os.environ.get("BREVO_SENDER", os.environ.get("SMTP_SENDER", "")).strip()
     if brevo_key and brevo_sender:
-        payload = {
-            "sender": {"email": brevo_sender, "name": "Kick Ticket"},
-            "to": [{"email": to_email}],
-            "subject": subject,
-            "textContent": body_text,
-        }
+        payload = {"sender": {"email": brevo_sender, "name": "Kick Ticket"}, "to": [{"email": to_email}], "subject": subject, "textContent": body_text}
         if html_content:
             payload["htmlContent"] = html_content
         ok, info = _post_json("https://api.brevo.com/v3/smtp/email", payload, {"api-key": brevo_key})
@@ -206,7 +179,6 @@ def send_ticket_qr_email(to_email: str, holder_name: str, match_info: dict, tick
     match_title = f"{match_info.get('home_team', '')} vs {match_info.get('away_team', '')}".strip()
     venue = match_info.get("venue", "")
     date_label = match_info.get("date_label", "")
-
     text_lines = [
         f"مرحباً {holder_name}،",
         "",
@@ -217,17 +189,11 @@ def send_ticket_qr_email(to_email: str, holder_name: str, match_info: dict, tick
         "",
         "تفاصيل التذاكر وأكواد الدخول:",
     ]
-
     html_cards = []
     for t in tickets:
         code = t["code"]
-        qr_url = (
-            "https://api.qrserver.com/v1/create-qr-code/"
-            f"?size=220x220&margin=10&data={urllib.parse.quote(code)}"
-        )
-        text_lines.append(
-            f"- الكود: {code} | الدرجة: {t['section']} | الصف: {t['row_no']} | المقعد: {t['seat_no']} | السعر: {t['price']} EGP"
-        )
+        qr_url = f"https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=10&data={urllib.parse.quote(code)}"
+        text_lines.append(f"- الكود: {code} | الدرجة: {t['section']} | الصف: {t['row_no']} | المقعد: {t['seat_no']} | السعر: {t['price']} EGP")
         html_cards.append(
             f"""
             <div style="border:1px solid #334155;border-radius:14px;padding:16px;margin:14px 0;background:#0f172a;color:#f8fafc;text-align:center;">
@@ -243,7 +209,6 @@ def send_ticket_qr_email(to_email: str, holder_name: str, match_info: dict, tick
             </div>
             """
         )
-
     html_body = f"""
     <div dir="rtl" style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto;padding:20px;background:#020617;color:#f8fafc;border-radius:16px;">
       <h2 style="margin:0 0 8px;color:#22c55e;">Kick Ticket - تذكرتك جاهزة</h2>
@@ -251,13 +216,7 @@ def send_ticket_qr_email(to_email: str, holder_name: str, match_info: dict, tick
       {''.join(html_cards)}
     </div>
     """
-
-    sent, info = send_email_smtp(
-        to_email,
-        f"Kick Ticket - تذكرة {match_title} (QR)",
-        "\n".join(text_lines),
-        html_content=html_body,
-    )
+    sent, info = send_email_smtp(to_email, f"Kick Ticket - تذكرة {match_title} (QR)", "\n".join(text_lines), html_content=html_body)
     print(f"[TICKET QR EMAIL] to={to_email} sent={sent} info={info}", flush=True)
     return sent, info
 
@@ -269,14 +228,14 @@ def get_auth_user(cursor, auth_header: str | None) -> dict | None:
     if not token:
         return None
     t_hash = hash_token(token)
-    has_un = users_has_username_column(cursor)
-    select_cols = "u.id, u.name, u.username, u.email, u.phone, u.role" if has_un else "u.id, u.name, u.email, u.phone, u.role"
+    has_un = has_username_column(cursor)
+    cols = "u.id, u.name, u.username, u.email, u.phone, u.role" if has_un else "u.id, u.name, u.email, u.phone, u.role"
     cursor.execute(
         f"""
-        SELECT {select_cols}
+        SELECT {cols}
         FROM sessions s
         JOIN users u ON u.id = s.user_id
-        WHERE s.token_hash = %s AND s.expires_at > UTC_TIMESTAMP()
+        WHERE s.token_hash = %s AND s.expires_at > NOW()
         """,
         (t_hash,),
     )
@@ -339,15 +298,11 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             pass
 
     def _read_json_body(self) -> dict:
-        raw_len = self.headers.get("Content-Length", "0") or "0"
-        length = int(raw_len)
+        length = int(self.headers.get("Content-Length", "0") or "0")
         if length <= 0:
             return {}
-        if length > 1_048_576:
-            raise ValueError("Payload too large")
         raw = self.rfile.read(length)
-        parsed = json.loads(raw.decode("utf-8"))
-        return parsed if isinstance(parsed, dict) else {}
+        return json.loads(raw.decode("utf-8"))
 
     def do_OPTIONS(self):
         try:
@@ -376,24 +331,19 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 print(f"[HEALTH TRACEBACK]\n{tb}", flush=True)
                 self._send_json(500, {"ok": False, "status": "unhealthy", "error": str(exc) or repr(exc)})
             return
-
         if path == "/api/matches":
             self._handle_get_matches()
             return
-
         if path == "/api/me":
             self._handle_get_me()
             return
-
         if path == "/api/tickets":
             self._handle_get_tickets()
             return
-
         if path.startswith("/api/tickets/"):
             code = urllib.parse.unquote(path[len("/api/tickets/"):]).strip()
             self._handle_get_single_ticket(code)
             return
-
         self._serve_static_file(path)
 
     def do_POST(self):
@@ -427,7 +377,6 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         if path == "/api/gate/confirm":
             self._handle_gate_scan(confirm=True)
             return
-
         self._send_json(404, {"ok": False, "error": "Endpoint not found"})
 
     def do_PUT(self):
@@ -445,19 +394,13 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         self._send_json(404, {"ok": False, "error": "Endpoint not found"})
 
     def _serve_static_file(self, url_path: str):
-        if url_path == "/" or url_path == "":
-            rel_path = "index.html"
-        else:
-            rel_path = url_path.lstrip("/")
-
+        rel_path = "index.html" if (url_path == "/" or url_path == "") else url_path.lstrip("/")
         if not Path(rel_path).suffix and (BASE_DIR / f"{rel_path}.html").is_file():
             rel_path = f"{rel_path}.html"
-
         target = (BASE_DIR / rel_path).resolve()
         if BASE_DIR not in target.parents and target != BASE_DIR:
             self._send_json(403, {"ok": False, "error": "Forbidden"})
             return
-
         if not target.is_file():
             fallback = BASE_DIR / "index.html"
             if fallback.is_file():
@@ -465,27 +408,17 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             else:
                 self._send_json(404, {"ok": False, "error": "File not found"})
                 return
-
         mime_map = {
-            ".html": "text/html; charset=utf-8",
-            ".css": "text/css; charset=utf-8",
-            ".js": "application/javascript; charset=utf-8",
-            ".json": "application/json; charset=utf-8",
-            ".svg": "image/svg+xml",
-            ".png": "image/png",
-            ".jpg": "image/jpeg",
-            ".jpeg": "image/jpeg",
-            ".webp": "image/webp",
-            ".ico": "image/x-icon",
-            ".woff2": "font/woff2",
+            ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
+            ".js": "application/javascript; charset=utf-8", ".json": "application/json; charset=utf-8",
+            ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg", ".webp": "image/webp", ".ico": "image/x-icon", ".woff2": "font/woff2",
         }
-        content_type = mime_map.get(target.suffix.lower(), "application/octet-stream")
         data = target.read_bytes()
-
         try:
             self.send_response(200)
             self._set_cors_headers()
-            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Type", mime_map.get(target.suffix.lower(), "application/octet-stream"))
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
@@ -506,24 +439,12 @@ class KickTicketHandler(BaseHTTPRequestHandler):
 
             taken_by_match = {}
             held_by_match = {}
-
             try:
-                cur.execute(
-                    """
-                    SELECT match_id, section, row_no, seat_no, status
-                    FROM seat_reservations
-                    WHERE status IN ('taken', 'held')
-                    """
-                )
+                cur.execute("SELECT match_id, section, row_no, seat_no, status FROM seat_reservations WHERE status IN ('taken', 'held')")
                 for r in cur.fetchall():
                     mid = str(r.get("match_id", ""))
                     sec = str(r.get("section") or "FIRST").strip().upper()
-                    if sec.startswith("1") or "FIRST" in sec:
-                        sec = "FIRST"
-                    elif sec.startswith("2") or "SECOND" in sec:
-                        sec = "SECOND"
-                    elif sec.startswith("3") or "THIRD" in sec:
-                        sec = "THIRD"
+                    sec = "FIRST" if (sec.startswith("1") or "FIRST" in sec) else ("SECOND" if (sec.startswith("2") or "SECOND" in sec) else "THIRD")
                     label = f"Section {sec}, Row {r.get('row_no', 1)}, Seat {r.get('seat_no', 1)}"
                     if r.get("status") == "taken":
                         taken_by_match.setdefault(mid, []).append(label)
@@ -531,36 +452,22 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                         held_by_match.setdefault(mid, []).append(label)
             except Exception:
                 pass
-
             try:
-                cur.execute(
-                    """
-                    SELECT match_id, section, row_no, seat_no
-                    FROM tickets
-                    WHERE status != 'Cancelled'
-                    """
-                )
+                cur.execute("SELECT match_id, section, row_no, seat_no FROM tickets WHERE status != 'Cancelled'")
                 for t in cur.fetchall():
                     mid = str(t.get("match_id", ""))
                     sec = str(t.get("section") or "FIRST").strip().upper()
-                    if sec.startswith("1") or "FIRST" in sec:
-                        sec = "FIRST"
-                    elif sec.startswith("2") or "SECOND" in sec:
-                        sec = "SECOND"
-                    elif sec.startswith("3") or "THIRD" in sec:
-                        sec = "THIRD"
+                    sec = "FIRST" if (sec.startswith("1") or "FIRST" in sec) else ("SECOND" if (sec.startswith("2") or "SECOND" in sec) else "THIRD")
                     label = f"Section {sec}, Row {t.get('row_no', 1)}, Seat {t.get('seat_no', 1)}"
                     taken_by_match.setdefault(mid, [])
                     if label not in taken_by_match[mid]:
                         taken_by_match[mid].append(label)
             except Exception:
                 pass
-
             for m in matches:
                 mid = str(m.get("id", ""))
                 m["takenSeats"] = taken_by_match.get(mid, [])
                 m["heldSeats"] = held_by_match.get(mid, [])
-
             cur.close()
             self._send_json(200, {"ok": True, "matches": matches})
         except Exception as exc:
@@ -612,14 +519,12 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         try:
             conn = get_db_connection()
             cur = conn.cursor()
-            has_un = users_has_username_column(cur)
-
-            cur.execute("SELECT id FROM users WHERE LOWER(email) = LOWER(%s) LIMIT 1", (email,))
+            has_un = has_username_column(cur)
+            cur.execute("SELECT id FROM users WHERE email = %s", (email,))
             if cur.fetchone():
                 cur.close()
                 self._send_json(409, {"ok": False, "error": "Email already registered"})
                 return
-
             if has_un and username:
                 cur.execute("SELECT id FROM users WHERE LOWER(username) = LOWER(%s) LIMIT 1", (username,))
                 if cur.fetchone():
@@ -640,7 +545,7 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 )
             user_id = cur.lastrowid
             token = secrets.token_urlsafe(32)
-            expires = utc_now_naive() + timedelta(days=14)
+            expires = datetime.utcnow() + timedelta(days=14)
             cur.execute(
                 "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (%s, %s, %s)",
                 (hash_token(token), user_id, expires.strftime("%Y-%m-%d %H:%M:%S")),
@@ -652,22 +557,14 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 {
                     "ok": True,
                     "token": token,
-                    "user": {
-                        "id": user_id,
-                        "name": name,
-                        "username": username if has_un else None,
-                        "email": email,
-                        "phone": phone,
-                        "role": "fan",
-                    },
+                    "user": {"id": user_id, "name": name, "username": username if has_un else None, "email": email, "phone": phone, "role": "fan"},
                 },
             )
         except MySQLError as exc:
             if conn:
                 conn.rollback()
             if getattr(exc, "errno", None) == 1062:
-                msg = "Username already taken" if "username" in str(exc).lower() else "Email already registered"
-                self._send_json(409, {"ok": False, "error": msg})
+                self._send_json(409, {"ok": False, "error": "Username or email already registered"})
                 return
             tb = traceback.format_exc()
             print(f"[REGISTER MYSQL TRACEBACK]\n{tb}", flush=True)
@@ -701,16 +598,9 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             cur = conn.cursor(dictionary=True)
             cur.execute("SELECT * FROM users WHERE LOWER(email) = LOWER(%s) LIMIT 1", (email,))
             user_row = cur.fetchone()
-
             stored_pw = ""
             if user_row:
-                stored_pw = (
-                    user_row.get("password_hash")
-                    or user_row.get("password")
-                    or user_row.get("pass_hash")
-                    or ""
-                )
-
+                stored_pw = user_row.get("password_hash") or user_row.get("password") or user_row.get("pass_hash") or ""
             if not user_row or not verify_password(password, stored_pw):
                 cur.close()
                 self._send_json(401, {"ok": False, "error": "Invalid email or password"})
@@ -724,7 +614,7 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             role = user_row.get("role") or "fan"
 
             token = secrets.token_urlsafe(32)
-            expires = utc_now_naive() + timedelta(days=14)
+            expires = datetime.utcnow() + timedelta(days=14)
             cur.execute(
                 "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (%s, %s, %s)",
                 (hash_token(token), user_id, expires.strftime("%Y-%m-%d %H:%M:%S")),
@@ -736,14 +626,7 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 {
                     "ok": True,
                     "token": token,
-                    "user": {
-                        "id": user_id,
-                        "name": name,
-                        "username": username,
-                        "email": u_email,
-                        "phone": phone,
-                        "role": role,
-                    },
+                    "user": {"id": user_id, "name": name, "username": username, "email": u_email, "phone": phone, "role": role},
                 },
             )
         except Exception as exc:
@@ -780,67 +663,29 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         except Exception:
             self._send_json(400, {"ok": False, "error": "Invalid JSON", "message": "Invalid JSON"})
             return
-
         email = (data.get("email") or "").strip().lower()
         if not email:
             self._send_json(400, {"ok": False, "error": "Email is required", "message": "أدخل الجيميل أولاً"})
             return
-
         conn = None
         try:
             conn = get_db_connection()
             cur = conn.cursor()
-            cur.execute(
-                """
-                CREATE TABLE IF NOT EXISTS otp_codes (
-                  email VARCHAR(190) PRIMARY KEY,
-                  code_hash VARCHAR(64) NOT NULL,
-                  expires_at DATETIME NOT NULL
-                )
-                """
-            )
+            cur.execute("CREATE TABLE IF NOT EXISTS otp_codes (email VARCHAR(190) PRIMARY KEY, code_hash VARCHAR(64) NOT NULL, expires_at DATETIME NOT NULL)")
             otp_code = f"{secrets.randbelow(900000) + 100000:06d}"
-            expires = utc_now_naive() + timedelta(minutes=3)
+            expires = datetime.utcnow() + timedelta(minutes=3)
             cur.execute(
-                """
-                INSERT INTO otp_codes (email, code_hash, expires_at)
-                VALUES (%s, %s, %s)
-                ON DUPLICATE KEY UPDATE code_hash = VALUES(code_hash), expires_at = VALUES(expires_at)
-                """,
+                "INSERT INTO otp_codes (email, code_hash, expires_at) VALUES (%s, %s, %s) ON DUPLICATE KEY UPDATE code_hash = VALUES(code_hash), expires_at = VALUES(expires_at)",
                 (email, hash_token(otp_code), expires.strftime("%Y-%m-%d %H:%M:%S")),
             )
             conn.commit()
             cur.close()
-
-            sent, info = send_email_smtp(
-                email,
-                "Kick Ticket - Verification Code (OTP)",
-                f"رمز التحقق الخاص بك هو: {otp_code}\nصالح لمدة 3 دقائق فقط.",
-            )
+            sent, info = send_email_smtp(email, "Kick Ticket - Verification Code (OTP)", f"رمز التحقق الخاص بك هو: {otp_code}\nصالح لمدة 3 دقائق فقط.")
             print(f"[OTP] to={email} sent={sent} info={info}", flush=True)
-
             if not sent:
-                self._send_json(
-                    200,
-                    {
-                        "ok": True,
-                        "email_sent": False,
-                        "email": email,
-                        "devOtp": otp_code,
-                        "message": "تعذر إرسال الجيميل حالياً — أدخل كود الاختبار الظاهر لإتمام التغيير",
-                    },
-                )
+                self._send_json(200, {"ok": True, "email_sent": False, "email": email, "devOtp": otp_code, "message": "تعذر إرسال الجيميل حالياً — أدخل كود الاختبار الظاهر لإتمام التغيير"})
                 return
-
-            self._send_json(
-                200,
-                {
-                    "ok": True,
-                    "email_sent": True,
-                    "email": email,
-                    "message": "تم إرسال رمز التحقق إلى الجيميل",
-                },
-            )
+            self._send_json(200, {"ok": True, "email_sent": True, "email": email, "message": "تم إرسال رمز التحقق إلى الجيميل"})
         except Exception as exc:
             if conn:
                 conn.rollback()
@@ -858,36 +703,26 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         except Exception:
             self._send_json(400, {"ok": False, "error": "Invalid JSON", "message": "Invalid JSON"})
             return
-
         email = (data.get("email") or "").strip().lower()
         otp = (data.get("otp") or "").strip()
         new_password = data.get("newPassword") or ""
-
         if not email or not otp or len(new_password) < 4:
             self._send_json(400, {"ok": False, "error": "Missing fields", "message": "أدخل الإيميل والرمز وكلمة المرور الجديدة"})
             return
-
         conn = None
         try:
             conn = get_db_connection()
             cur = conn.cursor()
-            cur.execute(
-                "SELECT code_hash FROM otp_codes WHERE email = %s AND expires_at > UTC_TIMESTAMP()",
-                (email,),
-            )
+            cur.execute("SELECT code_hash FROM otp_codes WHERE email = %s AND expires_at > NOW()", (email,))
             row = cur.fetchone()
             if not row or not hmac.compare_digest(row[0], hash_token(otp)):
                 cur.close()
                 self._send_json(400, {"ok": False, "error": "Invalid or expired OTP", "message": "رمز التحقق غير صحيح أو منتهي الصلاحية"})
                 return
-
             cur.execute("SELECT id FROM users WHERE LOWER(email) = LOWER(%s)", (email,))
             u_row = cur.fetchone()
             if u_row:
-                cur.execute(
-                    "UPDATE users SET password_hash = %s WHERE id = %s",
-                    (hash_password(new_password), u_row[0]),
-                )
+                cur.execute("UPDATE users SET password_hash = %s WHERE id = %s", (hash_password(new_password), u_row[0]))
             cur.execute("DELETE FROM otp_codes WHERE email = %s", (email,))
             conn.commit()
             cur.close()
@@ -909,7 +744,6 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         except Exception:
             self._send_json(400, {"ok": False, "error": "Invalid JSON"})
             return
-
         conn = None
         try:
             conn = get_db_connection()
@@ -919,7 +753,6 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 cur.close()
                 self._send_json(401, {"ok": False, "error": "Unauthorized"})
                 return
-
             current_password = str(data.get("current_password") or data.get("currentPassword") or "")
             if not current_password:
                 cur.close()
@@ -933,55 +766,30 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 self._send_json(403, {"ok": False, "error": "Current password is incorrect", "message": "Current password is incorrect"})
                 return
 
-            has_un = users_has_username_column(cur)
+            has_un = has_username_column(cur)
             new_name = (data.get("name") or user["name"]).strip()
             new_username = user.get("username")
             if has_un and "username" in data:
                 raw_un = str(data.get("username") or "").strip().lstrip("@")
                 new_username = raw_un[:60] if raw_un else None
-            new_phone = (data.get("phone") if "phone" in data else user["phone"])
+            new_phone = data.get("phone") if "phone" in data else user["phone"]
             if isinstance(new_phone, str):
                 new_phone = new_phone.strip() or None
             new_password = (data.get("password") or "").strip()
 
             if has_un:
                 if new_password:
-                    cur.execute(
-                        "UPDATE users SET name = %s, username = %s, phone = %s, password_hash = %s WHERE id = %s",
-                        (new_name, new_username, new_phone, hash_password(new_password), user["id"]),
-                    )
+                    cur.execute("UPDATE users SET name = %s, username = %s, phone = %s, password_hash = %s WHERE id = %s", (new_name, new_username, new_phone, hash_password(new_password), user["id"]))
                 else:
-                    cur.execute(
-                        "UPDATE users SET name = %s, username = %s, phone = %s WHERE id = %s",
-                        (new_name, new_username, new_phone, user["id"]),
-                    )
+                    cur.execute("UPDATE users SET name = %s, username = %s, phone = %s WHERE id = %s", (new_name, new_username, new_phone, user["id"]))
             else:
                 if new_password:
-                    cur.execute(
-                        "UPDATE users SET name = %s, phone = %s, password_hash = %s WHERE id = %s",
-                        (new_name, new_phone, hash_password(new_password), user["id"]),
-                    )
+                    cur.execute("UPDATE users SET name = %s, phone = %s, password_hash = %s WHERE id = %s", (new_name, new_phone, hash_password(new_password), user["id"]))
                 else:
-                    cur.execute(
-                        "UPDATE users SET name = %s, phone = %s WHERE id = %s",
-                        (new_name, new_phone, user["id"]),
-                    )
+                    cur.execute("UPDATE users SET name = %s, phone = %s WHERE id = %s", (new_name, new_phone, user["id"]))
             conn.commit()
             cur.close()
-            self._send_json(
-                200,
-                {
-                    "ok": True,
-                    "user": {
-                        "id": user["id"],
-                        "name": new_name,
-                        "username": new_username if has_un else None,
-                        "email": user["email"],
-                        "phone": new_phone,
-                        "role": user["role"],
-                    },
-                },
-            )
+            self._send_json(200, {"ok": True, "user": {"id": user["id"], "name": new_name, "username": new_username if has_un else None, "email": user["email"], "phone": new_phone, "role": user["role"]}})
         except MySQLError as exc:
             if conn:
                 conn.rollback()
@@ -989,7 +797,7 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 self._send_json(409, {"ok": False, "error": "Username already taken"})
                 return
             tb = traceback.format_exc()
-            print(f"[PROFILE MYSQL TRACEBACK]\n{tb}", flush=True)
+            print(f"[PROFILE TRACEBACK]\n{tb}", flush=True)
             self._send_json(500, {"ok": False, "error": str(exc) or repr(exc), "traceback": tb})
         except Exception as exc:
             if conn:
@@ -1007,7 +815,6 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         except Exception:
             self._send_json(400, {"ok": False, "error": "Invalid JSON"})
             return
-
         match_id = (data.get("match_id") or data.get("matchId") or "").strip()
         seats = data.get("seats") or []
         if not seats and data.get("seat"):
@@ -1017,14 +824,11 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             r_no = int("".join(ch for ch in (parts[1] if len(parts) > 1 else "1") if ch.isdigit()) or "1")
             s_no = int("".join(ch for ch in (parts[2] if len(parts) > 2 else "1") if ch.isdigit()) or "1")
             seats = [{"section": sec, "row_no": r_no, "seat_no": s_no, "holder_name": data.get("cardHolder")}]
-
         card_holder = (data.get("card_holder") or data.get("cardHolder") or "").strip() or None
         card_last4 = (data.get("card_last4") or data.get("cardLast4") or "").strip()[-4:] or None
-
         if not match_id or not isinstance(seats, list) or len(seats) == 0:
             self._send_json(400, {"ok": False, "error": "match_id and at least one seat are required"})
             return
-
         if len(seats) > 6:
             self._send_json(400, {"ok": False, "error": "You can book up to 6 seats in one order"})
             return
@@ -1035,7 +839,6 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 self._send_json(400, {"ok": False, "error": "The same seat was selected twice"})
                 return
             _seen_seats.add(_key)
-
         conn = None
         try:
             conn = get_db_connection()
@@ -1050,18 +853,15 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 cur.close()
                 self._send_json(401, {"ok": False, "error": "Please log in to book tickets"})
                 return
-
             cur.execute("SELECT * FROM matches WHERE id = %s AND status = 'on_sale'", (match_id,))
             match = cur.fetchone()
             if not match:
                 cur.close()
                 self._send_json(404, {"ok": False, "error": "Match not found or not on sale"})
                 return
-
             base_price = int(match["base_price"])
             total_amount = 0
             prepared_seats = []
-
             for s in seats:
                 section = str(s.get("section") or "Third").strip()[:10]
                 row_no = int(s.get("row_no") or 1)
@@ -1070,88 +870,38 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 unit_price = int(round(base_price * section_price_multiplier(section)))
                 total_amount += unit_price
                 prepared_seats.append((section, row_no, seat_no, holder_name, unit_price))
-
-            cur.execute(
-                "INSERT INTO orders (user_id, match_id, total_amount, status) VALUES (%s, %s, %s, 'paid')",
-                (user["id"], match_id, total_amount),
-            )
+            cur.execute("INSERT INTO orders (user_id, match_id, total_amount, status) VALUES (%s, %s, %s, 'paid')", (user["id"], match_id, total_amount))
             order_id = cur.lastrowid
-
             cur.execute(
-                """
-                INSERT INTO payments (order_id, amount, method, card_holder, card_last4, provider_ref, status)
-                VALUES (%s, %s, 'card', %s, %s, %s, 'succeeded')
-                """,
+                "INSERT INTO payments (order_id, amount, method, card_holder, card_last4, provider_ref, status) VALUES (%s, %s, 'card', %s, %s, %s, 'succeeded')",
                 (order_id, total_amount, card_holder, card_last4, f"MOCK-{secrets.token_hex(6).upper()}"),
             )
-
             created_tickets = []
             for section, row_no, seat_no, holder_name, unit_price in prepared_seats:
                 code = f"KT-{secrets.token_hex(3).upper()}"
                 cur.execute(
-                    """
-                    INSERT INTO tickets (code, order_id, match_id, user_id, section, row_no, seat_no, holder_name, price, status)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'Valid')
-                    """,
+                    "INSERT INTO tickets (code, order_id, match_id, user_id, section, row_no, seat_no, holder_name, price, status) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'Valid')",
                     (code, order_id, match_id, user["id"], section, row_no, seat_no, holder_name, unit_price),
                 )
                 cur.execute(
-                    """
-                    INSERT INTO seat_reservations (match_id, section, row_no, seat_no, status, user_id)
-                    VALUES (%s, %s, %s, %s, 'taken', %s)
-                    ON DUPLICATE KEY UPDATE status = 'taken', user_id = VALUES(user_id), held_until = NULL
-                    """,
+                    "INSERT INTO seat_reservations (match_id, section, row_no, seat_no, status, user_id) VALUES (%s, %s, %s, %s, 'taken', %s) ON DUPLICATE KEY UPDATE status = 'taken', user_id = VALUES(user_id), held_until = NULL",
                     (match_id, section, row_no, seat_no, user["id"]),
                 )
                 prefix = section_column_prefix(section)
-                cur.execute(
-                    f"UPDATE matches SET sold = sold + 1, sold_{prefix} = sold_{prefix} + 1 WHERE id = %s",
-                    (match_id,),
-                )
-                created_tickets.append(
-                    {
-                        "code": code,
-                        "order_id": order_id,
-                        "match_id": match_id,
-                        "section": section,
-                        "row_no": row_no,
-                        "seat_no": seat_no,
-                        "holder_name": holder_name,
-                        "price": unit_price,
-                        "status": "Valid",
-                    }
-                )
-
+                cur.execute(f"UPDATE matches SET sold = sold + 1, sold_{prefix} = sold_{prefix} + 1 WHERE id = %s", (match_id,))
+                created_tickets.append({"code": code, "order_id": order_id, "match_id": match_id, "section": section, "row_no": row_no, "seat_no": seat_no, "holder_name": holder_name, "price": unit_price, "status": "Valid"})
             email_match = match
             try:
-                info_cur = conn.cursor(dictionary=True)
-                info_cur.execute(
-                    "SELECT home_team, away_team, venue, date_label FROM v_matches WHERE id = %s",
-                    (match_id,),
-                )
-                email_match = info_cur.fetchone() or match
-                info_cur.close()
-            except Exception as exc:
-                print(f"[TICKET QR EMAIL] could not load match details: {exc}", flush=True)
-                email_match = match
-
+                cur.execute("SELECT home_team, away_team, venue, date_label FROM v_matches WHERE id = %s", (match_id,))
+                email_match = cur.fetchone() or match
+            except Exception:
+                pass
             conn.commit()
             cur.close()
-
             email_sent = False
             if user.get("email"):
                 email_sent, _ = send_ticket_qr_email(user["email"], user["name"], email_match, created_tickets)
-
-            self._send_json(
-                201,
-                {
-                    "ok": True,
-                    "order_id": order_id,
-                    "total_amount": total_amount,
-                    "email_sent": email_sent,
-                    "tickets": created_tickets,
-                },
-            )
+            self._send_json(201, {"ok": True, "order_id": order_id, "total_amount": total_amount, "email_sent": email_sent, "tickets": created_tickets})
         except MySQLError as exc:
             if conn:
                 conn.rollback()
@@ -1181,16 +931,13 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 cur.close()
                 self._send_json(401, {"ok": False, "error": "Unauthorized"})
                 return
-
             cur.execute(
                 """
                 SELECT t.code, t.order_id, t.match_id, t.section, t.row_no, t.seat_no,
                        t.holder_name, t.price, t.status, t.used_at, t.created_at,
                        v.home_team, v.away_team, v.venue, v.date_label, v.tournament
-                FROM tickets t
-                JOIN v_matches v ON v.id = t.match_id
-                WHERE t.user_id = %s
-                ORDER BY t.created_at DESC
+                FROM tickets t JOIN v_matches v ON v.id = t.match_id
+                WHERE t.user_id = %s ORDER BY t.created_at DESC
                 """,
                 (user["id"],),
             )
@@ -1215,9 +962,7 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 SELECT t.code, t.match_id, t.section, t.row_no, t.seat_no,
                        t.holder_name, t.price, t.status, t.used_at,
                        v.home_team, v.away_team, v.venue, v.date_label, v.tournament
-                FROM tickets t
-                JOIN v_matches v ON v.id = t.match_id
-                WHERE t.code = %s
+                FROM tickets t JOIN v_matches v ON v.id = t.match_id WHERE t.code = %s
                 """,
                 (code,),
             )
@@ -1241,12 +986,10 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         except Exception:
             self._send_json(400, {"ok": False, "error": "Invalid JSON"})
             return
-
         code = (data.get("code") or "").strip()
         if not code:
             self._send_json(400, {"ok": False, "error": "Ticket code is required"})
             return
-
         conn = None
         try:
             conn = get_db_connection()
@@ -1256,34 +999,20 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 cur.close()
                 self._send_json(401, {"ok": False, "error": "Unauthorized"})
                 return
-
             cur.execute("SELECT * FROM tickets WHERE code = %s AND user_id = %s", (code, user["id"]))
             ticket = cur.fetchone()
             if not ticket:
                 cur.close()
                 self._send_json(404, {"ok": False, "error": "Ticket not found"})
                 return
-
             if ticket["status"] != "Valid":
                 cur.close()
                 self._send_json(400, {"ok": False, "error": f"Cannot cancel ticket with status {ticket['status']}"})
                 return
-
             cur.execute("UPDATE tickets SET status = 'Cancelled' WHERE code = %s", (code,))
-            cur.execute(
-                "DELETE FROM seat_reservations WHERE match_id = %s AND section = %s AND row_no = %s AND seat_no = %s",
-                (ticket["match_id"], ticket["section"], ticket["row_no"], ticket["seat_no"]),
-            )
+            cur.execute("DELETE FROM seat_reservations WHERE match_id = %s AND section = %s AND row_no = %s AND seat_no = %s", (ticket["match_id"], ticket["section"], ticket["row_no"], ticket["seat_no"]))
             prefix = section_column_prefix(ticket["section"])
-            cur.execute(
-                f"""
-                UPDATE matches
-                SET sold = GREATEST(0, sold - 1),
-                    sold_{prefix} = GREATEST(0, sold_{prefix} - 1)
-                WHERE id = %s
-                """,
-                (ticket["match_id"],),
-            )
+            cur.execute(f"UPDATE matches SET sold = GREATEST(0, sold - 1), sold_{prefix} = GREATEST(0, sold_{prefix} - 1) WHERE id = %s", (ticket["match_id"],))
             conn.commit()
             cur.close()
             self._send_json(200, {"ok": True, "code": code, "status": "Cancelled"})
@@ -1303,84 +1032,45 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         except Exception:
             self._send_json(400, {"ok": False, "error": "Invalid JSON"})
             return
-
         code = (data.get("code") or data.get("ticket_code") or "").strip().upper()
         if not code:
             self._send_json(400, {"ok": False, "error": "Ticket code is required"})
             return
-
         conn = None
         try:
             conn = get_db_connection()
             cur = conn.cursor(dictionary=True)
             scanner = get_auth_user(cur, self.headers.get("Authorization"))
             scanner_id = scanner["id"] if scanner else None
-
-            cur.execute(
-                """
-                SELECT t.*, v.home_team, v.away_team, v.venue, v.date_label
-                FROM tickets t
-                JOIN v_matches v ON v.id = t.match_id
-                WHERE t.code = %s
-                """,
-                (code,),
-            )
+            cur.execute("SELECT t.*, v.home_team, v.away_team, v.venue, v.date_label FROM tickets t JOIN v_matches v ON v.id = t.match_id WHERE t.code = %s", (code,))
             ticket = cur.fetchone()
-
             if not ticket:
-                cur.execute(
-                    "INSERT INTO scan_log (ticket_code, scanned_by, result) VALUES (%s, %s, 'invalid')",
-                    (code, scanner_id),
-                )
+                cur.execute("INSERT INTO scan_log (ticket_code, scanned_by, result) VALUES (%s, %s, 'invalid')", (code, scanner_id))
                 conn.commit()
                 cur.close()
                 self._send_json(404, {"ok": False, "result": "invalid", "error": "Invalid ticket code"})
                 return
-
             if ticket["status"] == "Used":
-                cur.execute(
-                    "INSERT INTO scan_log (ticket_code, scanned_by, result) VALUES (%s, %s, 'used')",
-                    (code, scanner_id),
-                )
+                cur.execute("INSERT INTO scan_log (ticket_code, scanned_by, result) VALUES (%s, %s, 'used')", (code, scanner_id))
                 conn.commit()
                 cur.close()
-                self._send_json(
-                    200,
-                    {"ok": False, "result": "used", "error": "Ticket already used", "ticket": ticket},
-                )
+                self._send_json(200, {"ok": False, "result": "used", "error": "Ticket already used", "ticket": ticket})
                 return
-
             if ticket["status"] == "Cancelled":
-                cur.execute(
-                    "INSERT INTO scan_log (ticket_code, scanned_by, result) VALUES (%s, %s, 'invalid')",
-                    (code, scanner_id),
-                )
+                cur.execute("INSERT INTO scan_log (ticket_code, scanned_by, result) VALUES (%s, %s, 'invalid')", (code, scanner_id))
                 conn.commit()
                 cur.close()
-                self._send_json(
-                    200,
-                    {"ok": False, "result": "invalid", "error": "Ticket is cancelled", "ticket": ticket},
-                )
+                self._send_json(200, {"ok": False, "result": "invalid", "error": "Ticket is cancelled", "ticket": ticket})
                 return
-
             if confirm:
-                cur.execute(
-                    "UPDATE tickets SET status = 'Used', used_at = NOW(), used_by = %s WHERE code = %s",
-                    (scanner_id, code),
-                )
-                cur.execute(
-                    "INSERT INTO scan_log (ticket_code, scanned_by, result) VALUES (%s, %s, 'confirmed')",
-                    (code, scanner_id),
-                )
+                cur.execute("UPDATE tickets SET status = 'Used', used_at = NOW(), used_by = %s WHERE code = %s", (scanner_id, code))
+                cur.execute("INSERT INTO scan_log (ticket_code, scanned_by, result) VALUES (%s, %s, 'confirmed')", (code, scanner_id))
                 conn.commit()
                 ticket["status"] = "Used"
                 cur.close()
                 self._send_json(200, {"ok": True, "result": "confirmed", "ticket": ticket})
             else:
-                cur.execute(
-                    "INSERT INTO scan_log (ticket_code, scanned_by, result) VALUES (%s, %s, 'valid')",
-                    (code, scanner_id),
-                )
+                cur.execute("INSERT INTO scan_log (ticket_code, scanned_by, result) VALUES (%s, %s, 'valid')", (code, scanner_id))
                 conn.commit()
                 cur.close()
                 self._send_json(200, {"ok": True, "result": "valid", "ticket": ticket})
@@ -1409,4 +1099,6 @@ def main():
 
 if __name__ == "__main__":
     main()
-```[cite: 3, 5]
+```[cite: 3]
+
+لو استمر الخطأ بعد النسخة دي، ابعت لي أول 15 سطر من **Deploy Logs** في Railway علشان نحدد السبب القاطع بدل التخمين[cite: 6].
