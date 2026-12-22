@@ -2,6 +2,7 @@
 import hmac
 import json
 import os
+import re
 import secrets
 import smtplib
 import ssl
@@ -323,6 +324,33 @@ def claim_seats(cur, user_id, match_id, seats):
             raise SeatUnavailable()
 
 
+def parse_kickoff(date_label: str):
+    """'Fri, 1/1 · 8:00 PM' -> datetime of the next such date, or None when the time is TBA."""
+    d = re.search(r"(\d{1,2})/(\d{1,2})", date_label)
+    t = re.search(r"(\d{1,2}):(\d{2})\s*(AM|PM)", date_label, re.I)
+    if not d or not t:
+        return None
+    now = datetime.utcnow()
+    hour = int(t[1]) % 12 + (12 if t[3].upper() == "PM" else 0)
+    try:
+        when = datetime(now.year, int(d[2]), int(d[1]), hour, int(t[2]))
+        if (now - when).days > 180:
+            when = when.replace(year=now.year + 1)
+    except ValueError:
+        return None
+    return when
+
+
+def get_or_create_id(cur, table: str, name: str):
+    """table is one of our own constants: teams, venues, tournaments."""
+    cur.execute(f"SELECT id FROM {table} WHERE name = %s LIMIT 1", (name,))
+    rows = cur.fetchall()
+    if rows:
+        return rows[0]["id"]
+    cur.execute(f"INSERT INTO {table} (name) VALUES (%s)", (name,))
+    return cur.lastrowid
+
+
 def section_price_multiplier(section: str) -> float:
     s = (section or "").strip().lower()
     if "first" in s or "1" in s or "أولى" in s or "اولى" in s:
@@ -432,6 +460,9 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         if path == "/api/auth/reset-password":
             self._handle_reset_password()
             return
+        if path == "/api/admin/matches":
+            self._handle_admin_match("POST")
+            return
         if path == "/api/holds":
             self._handle_hold_seats()
             return
@@ -449,8 +480,18 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             return
         self._send_json(404, {"ok": False, "error": "Endpoint not found"})
 
+    def do_DELETE(self):
+        path = urllib.parse.urlparse(self.path).path
+        if path.startswith("/api/admin/matches/"):
+            self._handle_admin_match("DELETE", urllib.parse.unquote(path[len("/api/admin/matches/"):]))
+            return
+        self._send_json(404, {"ok": False, "error": "Endpoint not found"})
+
     def do_PUT(self):
         parsed = urllib.parse.urlparse(self.path)
+        if parsed.path.startswith("/api/admin/matches/"):
+            self._handle_admin_match("PUT", urllib.parse.unquote(parsed.path[len("/api/admin/matches/"):]))
+            return
         if parsed.path == "/api/profile":
             self._handle_update_profile()
             return
@@ -1010,6 +1051,76 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 conn.rollback()
             tb = traceback.format_exc()
             print(f"[ADMIN GATE CREDS TRACEBACK]\n{tb}", flush=True)
+            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc)})
+        finally:
+            if conn:
+                conn.close()
+
+    def _handle_admin_match(self, method: str, match_id: str = ""):
+        data = {}
+        if method != "DELETE":
+            try:
+                data = self._read_json_body()
+                names = [str(data[k]).strip() for k in ("homeTeam", "awayTeam", "tournament", "venue", "dateLabel")]
+                price = int(data.get("basePrice") or 75)
+                capacity = int(data.get("capacity") or 10000)
+                if not all(names) or price <= 0 or capacity <= 0 or names[0].lower() == names[1].lower():
+                    raise ValueError()
+            except Exception:
+                self._send_json(400, {"ok": False, "error": "Fill in all match fields with valid values"})
+                return
+        conn = None
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor(dictionary=True)
+            user = get_auth_user(cur, self.headers.get("Authorization"))
+            if not user:
+                self._send_json(401, {"ok": False, "error": "Please log in again"})
+                return
+            if (user.get("role") or "").lower() != "admin":
+                self._send_json(403, {"ok": False, "error": "Admins only"})
+                return
+            if match_id:
+                cur.execute("SELECT id FROM matches WHERE id = %s", (match_id,))
+                if not cur.fetchall():
+                    self._send_json(404, {"ok": False, "error": "Match not found"})
+                    return
+            if method == "DELETE":
+                cur.execute("SELECT 1 FROM tickets WHERE match_id = %s LIMIT 1", (match_id,))
+                if cur.fetchall():
+                    self._send_json(409, {"ok": False, "error": "مينفعش تمسح ماتش اتحجزت فيه تذاكر"})
+                    return
+                cur.execute("DELETE FROM seat_reservations WHERE match_id = %s", (match_id,))
+                cur.execute("DELETE FROM matches WHERE id = %s", (match_id,))
+            else:
+                home, away, tournament, venue, date_label = names
+                first, second = capacity * 2 // 10, capacity * 3 // 10
+                values = (
+                    get_or_create_id(cur, "teams", home),
+                    get_or_create_id(cur, "teams", away),
+                    get_or_create_id(cur, "tournaments", tournament),
+                    get_or_create_id(cur, "venues", venue),
+                    date_label, parse_kickoff(date_label), price, capacity,
+                    first, second, capacity - first - second,
+                )
+                columns = ["home_team_id", "away_team_id", "tournament_id", "venue_id", "date_label",
+                           "kickoff_at", "base_price", "capacity", "cap_first", "cap_second", "cap_third"]
+                if method == "PUT":
+                    sets = ", ".join(f"{c} = %s" for c in columns)
+                    cur.execute(f"UPDATE matches SET {sets} WHERE id = %s", values + (match_id,))
+                else:
+                    slug = re.sub(r"[^a-z0-9]+", "-", f"{home}-{away}".lower()).strip("-")[:40]
+                    match_id = f"{slug}-{secrets.token_hex(3)}"
+                    cur.execute("SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM matches")
+                    order = cur.fetchone()["n"]
+                    marks = ", ".join(["%s"] * (len(columns) + 2))
+                    cur.execute(f"INSERT INTO matches (id, {', '.join(columns)}, sort_order) VALUES ({marks})", (match_id, *values, order))
+            conn.commit()
+            self._send_json(201 if method == "POST" else 200, {"ok": True, "id": match_id})
+        except Exception as exc:
+            if conn:
+                conn.rollback()
+            print(f"[ADMIN MATCH TRACEBACK]\n{traceback.format_exc()}", flush=True)
             self._send_json(500, {"ok": False, "error": str(exc) or repr(exc)})
         finally:
             if conn:
