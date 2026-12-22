@@ -63,8 +63,6 @@ function getTeamSlug(name) {
   return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 }
 
-// Team logos: put files in the "logos" folder named like the slug, e.g. logos/al-ahly.png
-// If a logo file is missing, it is simply hidden and the team code shows alone.
 function renderTeamLabel(name) {
   const full = String(name || '').trim();
   const code = getTeamCode(full);
@@ -109,7 +107,9 @@ function makeMatchObj(id, homeTeam, awayTeam, tournament, dateLabel, venue) {
       THIRD:  { label: 'Third Class',  price: 75,  capacity: 5000, sold: 0, rows: 200, cols: 25 }
     },
     takenSeats: [],
-    heldSeats: []
+    heldSeats: [],
+    myHeldSeats: [],
+    heldUntil: null
   };
 }
 
@@ -213,6 +213,10 @@ function normalizeServerMatch(m) {
     ? m.heldSeats.map(normalizeSeatLabel)
     : (Array.isArray(m.held_seats) ? m.held_seats.map(normalizeSeatLabel) : []);
 
+  const myHeldSeats = Array.isArray(m.myHeldSeats)
+    ? m.myHeldSeats.map(normalizeSeatLabel)
+    : [];
+
   return {
     id: String(m.id),
     homeTeam: home,
@@ -250,7 +254,9 @@ function normalizeServerMatch(m) {
       }
     },
     takenSeats,
-    heldSeats
+    heldSeats,
+    myHeldSeats,
+    heldUntil: m.heldUntil || null
   };
 }
 
@@ -314,6 +320,18 @@ function injectMobilePolishStyles() {
       border-color: #64748b !important;
       opacity: 0.72 !important;
       cursor: not-allowed !important;
+    }
+    .seat.held, .seat[disabled].held {
+      background: #d97706 !important;
+      color: #fffbeb !important;
+      border-color: #fbbf24 !important;
+      opacity: 0.92 !important;
+      cursor: not-allowed !important;
+    }
+    .seat.selected {
+      background: #16a34a !important;
+      color: #ffffff !important;
+      border-color: #4ade80 !important;
     }
     .profile-menu-wrap { position: relative; display: inline-flex; align-items: center; flex-shrink: 0; margin-left: auto; }
     .profile-dropdown { position: absolute; top: calc(100% + 8px); right: 0; left: auto; min-width: 230px; max-width: calc(100vw - 24px); z-index: 9999; box-sizing: border-box; white-space: normal; overflow-wrap: anywhere; }
@@ -476,6 +494,7 @@ function performLogout() {
   localStorage.removeItem('authToken');
   localStorage.removeItem('returnTo');
   localStorage.removeItem('gateSession');
+  localStorage.removeItem('ktHeldUntil');
   sessionStorage.removeItem('adminToken');
   sessionStorage.removeItem('adminAuthorized');
   window.location.href = 'login.html';
@@ -527,13 +546,6 @@ async function syncFromServer() {
       }
     } catch (_) {}
   }
-}
-
-function requireLogin() {
-  if (isUserAuthenticated()) return true;
-  localStorage.setItem('returnTo', getCurrentPageName() || 'index.html');
-  window.location.href = 'login.html';
-  return false;
 }
 
 function getMatches() {
@@ -1350,7 +1362,7 @@ function initSeatsPage() {
   const priceEl = document.getElementById('seat-price') || document.querySelector('aside .row b');
   if (!seatsContainer) return;
 
-  const match = getSelectedMatch();
+  let match = getSelectedMatch();
   if (!match || isMatchExpired(match)) {
     window.location.href = 'index.html';
     return;
@@ -1365,6 +1377,17 @@ function initSeatsPage() {
     localStorage.removeItem('selectedSeats');
   }
   const picked = window.__ktPicked;
+  const normSeatKey = s => normalizeSeatLabel(s).toLowerCase();
+
+  let takenSet = new Set((match?.takenSeats || []).map(normSeatKey));
+  let heldSet = new Set((match?.heldSeats || []).map(normSeatKey));
+
+  (match?.myHeldSeats || []).forEach(lbl => {
+    const k = normSeatKey(lbl);
+    if (!takenSet.has(k) && !picked.has(k) && picked.size < MAX_SEATS) {
+      picked.set(k, parseSeat(lbl));
+    }
+  });
 
   if (tierTabs && !document.getElementById('kt-limit-note')) {
     const note = document.createElement('div');
@@ -1376,10 +1399,6 @@ function initSeatsPage() {
     );
     tierTabs.parentElement.insertBefore(note, tierTabs);
   }
-
-  const normSeatKey = s => normalizeSeatLabel(s).toLowerCase();
-  const takenSet = new Set((match?.takenSeats || []).map(normSeatKey));
-  const heldSet = new Set((match?.heldSeats || []).map(normSeatKey));
 
   const getTierInfo = tierKey => {
     const base = TIER_CONFIG[tierKey];
@@ -1444,8 +1463,8 @@ function initSeatsPage() {
     });
   };
 
-  const showLimitWarning = () => {
-    const msg = L(
+  const showLimitWarning = msgCustom => {
+    const msg = msgCustom || L(
       `You can only select ${MAX_SEATS} seats in one order. Remove a seat to choose another one.`,
       `ينفع تختار ${MAX_SEATS} مقاعد بس في الطلب الواحد. شيل مقعد علشان تختار مقعد تاني.`
     );
@@ -1488,7 +1507,14 @@ function initSeatsPage() {
           <div class="kt-picked-note">${esc(L(`${list.length} of ${MAX_SEATS} seats selected`, `تم اختيار ${list.length} من ${MAX_SEATS} مقاعد`))}</div>`;
         out.querySelectorAll('[data-remove]').forEach(btn => {
           btn.addEventListener('click', () => {
+            const removed = parseSeat(btn.dataset.remove);
             picked.delete(normSeatKey(btn.dataset.remove));
+            if (SERVER_ONLINE) {
+              apiRequest('/seats/release', {
+                method: 'POST',
+                body: JSON.stringify({ matchId: match.id, seats: [{ section: removed.section, row_no: Number(removed.row) || 1, seat_no: Number(removed.seat) || 1 }] })
+              }).catch(() => {});
+            }
             renderSeatsForRow();
           });
         });
@@ -1531,7 +1557,8 @@ function initSeatsPage() {
         const isPicked = picked.has(key);
         const cls = isTaken ? 'seat taken' : isHeld ? 'seat held' : isPicked ? 'seat selected' : 'seat';
         const dis = (isTaken || isHeld) ? 'disabled' : '';
-        html += `<button aria-label="${label}" aria-pressed="${isPicked}" class="${cls}" ${dis} type="button" title="${isTaken ? 'Taken seat' : `Seat ${s}`}" style="font-size:11px;font-weight:600;color:var(--seat-num,#ffffff)">${s}</button>`;
+        const title = isTaken ? 'Taken seat' : isHeld ? 'Held by another user' : `Seat ${s}`;
+        html += `<button aria-label="${label}" aria-pressed="${isPicked}" class="${cls}" ${dis} type="button" title="${title}" style="font-size:11px;font-weight:600;color:var(--seat-num,#ffffff)">${s}</button>`;
       }
       html += '</div>';
     }
@@ -1560,6 +1587,29 @@ function initSeatsPage() {
     renderSelection();
   };
 
+  const refreshLiveSeats = async () => {
+    if (!SERVER_ONLINE) return;
+    try {
+      await syncFromServer();
+      const fresh = getSelectedMatch();
+      if (!fresh) return;
+      match = fresh;
+      takenSet = new Set((match.takenSeats || []).map(normSeatKey));
+      heldSet = new Set((match.heldSeats || []).map(normSeatKey));
+      let dropped = 0;
+      for (const k of [...picked.keys()]) {
+        if (takenSet.has(k) || heldSet.has(k)) {
+          picked.delete(k);
+          dropped++;
+        }
+      }
+      if (dropped > 0) {
+        showLimitWarning(L('Some selected seats were taken or held by another user.', 'تمت إزالة مقاعد أصبحت محجوزة أو قيد الدفع من مستخدم آخر.'));
+      }
+      renderSeatsForRow();
+    } catch (_) {}
+  };
+
   if (tierTabs) {
     tierTabs.querySelectorAll('[data-tier]').forEach(btn => {
       btn.onclick = () => {
@@ -1581,10 +1631,41 @@ function initSeatsPage() {
 
   if (continueBtn) {
     continueBtn.disabled = picked.size === 0;
-    continueBtn.onclick = () => {
-      if (!picked.size) return;
+    continueBtn.onclick = async () => {
+      const list = [...picked.values()];
+      if (!list.length) return;
+      localStorage.setItem('selectedSeats', JSON.stringify(list.map(x => x.label)));
+      localStorage.setItem('selectedSeat', list[0].label);
+
+      if (SERVER_ONLINE) {
+        continueBtn.disabled = true;
+        const user = getCurrentUser();
+        try {
+          const res = await apiRequest('/seats/hold', {
+            method: 'POST',
+            body: JSON.stringify({
+              matchId: match.id,
+              ttlMinutes: 10,
+              userEmail: user?.email || '',
+              seats: list.map(s => ({ section: s.section, row_no: Number(s.row) || 1, seat_no: Number(s.seat) || 1 }))
+            })
+          });
+          if (res?.heldUntil) localStorage.setItem('ktHeldUntil', String(res.heldUntil));
+          window.location.href = 'checkout.html';
+          return;
+        } catch (err) {
+          continueBtn.disabled = false;
+          showLimitWarning(err.message || 'تعذر حجز المقاعد مؤقتًا، جاري التحديث...');
+          await refreshLiveSeats();
+          return;
+        }
+      }
       window.location.href = 'checkout.html';
     };
+  }
+
+  if (!window.__ktSeatPollTimer) {
+    window.__ktSeatPollTimer = setInterval(refreshLiveSeats, 10000);
   }
 
   renderRowsDropdown();
@@ -1596,7 +1677,8 @@ function getPickedSeats() {
     const arr = JSON.parse(localStorage.getItem('selectedSeats') || 'null');
     if (Array.isArray(arr) && arr.length) return arr.map(parseSeat);
   } catch (_) {}
-  return [parseSeat(localStorage.getItem('selectedSeat') || 'Section FIRST, Row 1, Seat 1')];
+  const single = localStorage.getItem('selectedSeat');
+  return single ? [parseSeat(single)] : [];
 }
 
 function initCheckoutPage() {
@@ -1609,6 +1691,10 @@ function initCheckoutPage() {
     return;
   }
   const seatList = getPickedSeats();
+  if (!seatList.length) {
+    window.location.href = 'seats.html';
+    return;
+  }
   const priceOf = seat => getSeatPrice(seat.label, match.basePrice);
   const totalPrice = seatList.reduce((sum, seat) => sum + priceOf(seat), 0);
   const priceText = `EGP ${totalPrice}`;
@@ -1628,13 +1714,18 @@ function initCheckoutPage() {
   }
 
   const warnBox = document.querySelector('.warn');
-  let seconds = 10 * 60;
+  let targetTs = Date.now() + 10 * 60 * 1000;
+  const rawHeldUntil = localStorage.getItem('ktHeldUntil') || match.heldUntil;
+  if (rawHeldUntil) {
+    const parsed = Date.parse(String(rawHeldUntil).includes('T') || String(rawHeldUntil).endsWith('Z') ? rawHeldUntil : `${rawHeldUntil}Z`);
+    if (!Number.isNaN(parsed) && parsed > Date.now()) targetTs = parsed;
+  }
   if (warnBox) {
     const tick = () => {
-      const m = String(Math.floor(seconds / 60)).padStart(2, '0');
-      const s = String(seconds % 60).padStart(2, '0');
-      warnBox.textContent = `Seat held for ${m}:${s} minutes`;
-      if (seconds > 0) seconds--;
+      const leftSec = Math.max(0, Math.floor((targetTs - Date.now()) / 1000));
+      const m = String(Math.floor(leftSec / 60)).padStart(2, '0');
+      const s = String(leftSec % 60).padStart(2, '0');
+      warnBox.textContent = leftSec > 0 ? `Seat held for ${m}:${s} minutes` : 'Hold expired — go back and select seats again';
     };
     tick();
     setInterval(tick, 1000);
@@ -1683,6 +1774,7 @@ function initCheckoutPage() {
         localStorage.setItem('activeTicketCode', savedTickets[0].code);
         localStorage.setItem('activeOrderCodes', JSON.stringify(savedTickets.map(t => t.code)));
         localStorage.removeItem('selectedSeats');
+        localStorage.removeItem('ktHeldUntil');
         markTaken();
         window.location.href = 'ticket.html';
         return;
@@ -1705,6 +1797,7 @@ function initCheckoutPage() {
     localStorage.setItem('activeTicketCode', newTickets[0].code);
     localStorage.setItem('activeOrderCodes', JSON.stringify(newTickets.map(t => t.code)));
     localStorage.removeItem('selectedSeats');
+    localStorage.removeItem('ktHeldUntil');
 
     const matches = getMatches();
     const idx = matches.findIndex(m => String(m.id) === String(match.id));
@@ -2432,7 +2525,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   startAutoExpiryWatcher();
 });
 
-/* ===== Mobile: centered page + manual pinch zoom & pan ===== */
 (function () {
   function setupMobileView() {
     enableMobilePinchAndPan();
@@ -2460,7 +2552,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 })();
 
-/* ===== Login page: show only the login/register form ===== */
 (function () {
   const page = window.location.pathname.split('/').pop() || 'index.html';
   if (page === 'login.html') {
@@ -2471,7 +2562,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 })();
 
-/* ===== Mark the current page tab in the nav ===== */
 (function () {
   function markActiveTab() {
     const page = window.location.pathname.split('/').pop() || 'index.html';
@@ -2488,9 +2578,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 })();
 
-/* =====================================================================
-   Language (English / العربية) + Theme (dark / light)
-   ===================================================================== */
 const KT_LANG_KEY = 'kt_lang';
 const KT_THEME_KEY = 'kt_theme';
 
@@ -2742,3 +2829,4 @@ function injectNavTools() {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go);
   else go();
 })();
+```[cite: 1, 2]

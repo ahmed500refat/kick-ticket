@@ -19,6 +19,7 @@ from mysql.connector import Error as MySQLError
 
 BASE_DIR = Path(__file__).resolve().parent
 _USERS_HAS_USERNAME = None
+_SEAT_RES_HAS_HELD_UNTIL = None
 
 
 def get_db_connection():
@@ -54,6 +55,47 @@ def has_username_column(cursor) -> bool:
     except Exception:
         _USERS_HAS_USERNAME = False
     return _USERS_HAS_USERNAME
+
+
+def ensure_seat_reservations_schema(cursor):
+    global _SEAT_RES_HAS_HELD_UNTIL
+    try:
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS seat_reservations (
+                id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                match_id VARCHAR(120) NOT NULL,
+                section VARCHAR(20) NOT NULL,
+                row_no INT NOT NULL,
+                seat_no INT NOT NULL,
+                status ENUM('held', 'taken') NOT NULL DEFAULT 'held',
+                user_id BIGINT NULL,
+                held_until DATETIME NULL,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                UNIQUE KEY uq_seat (match_id, section, row_no, seat_no)
+            )
+            """
+        )
+    except Exception:
+        pass
+    if _SEAT_RES_HAS_HELD_UNTIL is None:
+        try:
+            cursor.execute("SHOW COLUMNS FROM seat_reservations LIKE 'held_until'")
+            _SEAT_RES_HAS_HELD_UNTIL = cursor.fetchone() is not None
+            if not _SEAT_RES_HAS_HELD_UNTIL:
+                cursor.execute("ALTER TABLE seat_reservations ADD COLUMN held_until DATETIME NULL")
+                _SEAT_RES_HAS_HELD_UNTIL = True
+        except Exception:
+            _SEAT_RES_HAS_HELD_UNTIL = False
+
+
+def normalize_section_code(section: str) -> str:
+    s = (section or "").strip().upper()
+    if s.startswith("1") or "FIRST" in s or "أولى" in s or "اولى" in s:
+        return "FIRST"
+    if s.startswith("2") or "SECOND" in s or "ثانية" in s or "تانيه" in s:
+        return "SECOND"
+    return "THIRD"
 
 
 def hash_password(password: str, salt: str | None = None) -> str:
@@ -401,6 +443,12 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         if path == "/api/auth/reset-password":
             self._handle_reset_password()
             return
+        if path == "/api/seats/hold":
+            self._handle_hold_seats()
+            return
+        if path == "/api/seats/release":
+            self._handle_release_seats()
+            return
         if path == "/api/orders":
             self._handle_create_order()
             return
@@ -472,6 +520,12 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         try:
             conn = get_db_connection()
             cur = conn.cursor(dictionary=True)
+            ensure_seat_reservations_schema(cur)
+            try:
+                cur.execute("DELETE FROM seat_reservations WHERE status = 'held' AND held_until IS NOT NULL AND held_until <= UTC_TIMESTAMP()")
+                conn.commit()
+            except Exception:
+                conn.rollback()
             try:
                 cur.execute("SELECT * FROM v_matches")
                 matches = cur.fetchall()
@@ -479,27 +533,46 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 cur.execute("SELECT * FROM matches WHERE status = 'on_sale'")
                 matches = cur.fetchall()
 
+            requester = get_auth_user(cur, self.headers.get("Authorization"))
+            requester_id = requester["id"] if requester else None
+
             taken_by_match = {}
             held_by_match = {}
+            held_by_me_by_match = {}
+            held_until_by_match = {}
             try:
-                cur.execute("SELECT match_id, section, row_no, seat_no, status FROM seat_reservations WHERE status IN ('taken', 'held')")
+                cur.execute(
+                    """
+                    SELECT match_id, section, row_no, seat_no, status, user_id, held_until
+                    FROM seat_reservations
+                    WHERE status = 'taken'
+                       OR (status = 'held' AND (held_until IS NULL OR held_until > UTC_TIMESTAMP()))
+                    """
+                )
                 for r in cur.fetchall():
                     mid = str(r.get("match_id", ""))
-                    sec = str(r.get("section") or "FIRST").strip().upper()
-                    sec = "FIRST" if (sec.startswith("1") or "FIRST" in sec) else ("SECOND" if (sec.startswith("2") or "SECOND" in sec) else "THIRD")
+                    sec = normalize_section_code(str(r.get("section") or "FIRST"))
                     label = f"Section {sec}, Row {r.get('row_no', 1)}, Seat {r.get('seat_no', 1)}"
                     if r.get("status") == "taken":
                         taken_by_match.setdefault(mid, []).append(label)
                     elif r.get("status") == "held":
-                        held_by_match.setdefault(mid, []).append(label)
+                        if requester_id is not None and r.get("user_id") == requester_id:
+                            held_by_me_by_match.setdefault(mid, []).append(label)
+                            hu = r.get("held_until")
+                            if hu:
+                                cur_hu = held_until_by_match.get(mid)
+                                hu_str = hu.isoformat() if hasattr(hu, "isoformat") else str(hu)
+                                if not cur_hu or hu_str > cur_hu:
+                                    held_until_by_match[mid] = hu_str
+                        else:
+                            held_by_match.setdefault(mid, []).append(label)
             except Exception:
                 pass
             try:
                 cur.execute("SELECT match_id, section, row_no, seat_no FROM tickets WHERE status != 'Cancelled'")
                 for t in cur.fetchall():
                     mid = str(t.get("match_id", ""))
-                    sec = str(t.get("section") or "FIRST").strip().upper()
-                    sec = "FIRST" if (sec.startswith("1") or "FIRST" in sec) else ("SECOND" if (sec.startswith("2") or "SECOND" in sec) else "THIRD")
+                    sec = normalize_section_code(str(t.get("section") or "FIRST"))
                     label = f"Section {sec}, Row {t.get('row_no', 1)}, Seat {t.get('seat_no', 1)}"
                     taken_by_match.setdefault(mid, [])
                     if label not in taken_by_match[mid]:
@@ -510,12 +583,148 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 mid = str(m.get("id", ""))
                 m["takenSeats"] = taken_by_match.get(mid, [])
                 m["heldSeats"] = held_by_match.get(mid, [])
+                m["myHeldSeats"] = held_by_me_by_match.get(mid, [])
+                m["heldUntil"] = held_until_by_match.get(mid)
             cur.close()
             self._send_json(200, {"ok": True, "matches": matches})
         except Exception as exc:
             tb = traceback.format_exc()
             print(f"[MATCHES TRACEBACK]\n{tb}", flush=True)
             self._send_json(500, {"ok": False, "error": str(exc) or repr(exc), "traceback": tb})
+        finally:
+            if conn:
+                conn.close()
+
+    def _handle_hold_seats(self):
+        try:
+            data = self._read_json_body()
+        except Exception:
+            self._send_json(400, {"ok": False, "error": "Invalid JSON"})
+            return
+        match_id = (data.get("match_id") or data.get("matchId") or "").strip()
+        seats = data.get("seats") or []
+        ttl_minutes = max(1, min(30, int(data.get("ttlMinutes") or 10)))
+        if not match_id or not isinstance(seats, list) or len(seats) == 0:
+            self._send_json(400, {"ok": False, "error": "match_id and seats are required"})
+            return
+        conn = None
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor(dictionary=True)
+            ensure_seat_reservations_schema(cur)
+            user = get_auth_user(cur, self.headers.get("Authorization"))
+            if not user:
+                fallback_email = (data.get("userEmail") or "").strip().lower()
+                if fallback_email:
+                    cur.execute("SELECT id, email, role FROM users WHERE LOWER(email) = LOWER(%s) LIMIT 1", (fallback_email,))
+                    user = cur.fetchone()
+            if not user:
+                cur.close()
+                self._send_json(401, {"ok": False, "error": "Please log in to hold seats"})
+                return
+
+            conn.start_transaction()
+            conflicts = []
+            held_labels = []
+            expires_at = (datetime.utcnow() + timedelta(minutes=ttl_minutes)).strftime("%Y-%m-%d %H:%M:%S")
+
+            for s in seats:
+                sec = normalize_section_code(str(s.get("section") or "FIRST"))
+                row_no = int(s.get("row_no") or 1)
+                seat_no = int(s.get("seat_no") or 1)
+                label = f"Section {sec}, Row {row_no}, Seat {seat_no}"
+
+                cur.execute(
+                    "SELECT code FROM tickets WHERE match_id = %s AND section = %s AND row_no = %s AND seat_no = %s AND status != 'Cancelled' LIMIT 1",
+                    (match_id, sec, row_no, seat_no),
+                )
+                if cur.fetchone():
+                    conflicts.append(label)
+                    continue
+
+                cur.execute(
+                    "SELECT id, status, user_id, held_until FROM seat_reservations WHERE match_id = %s AND section = %s AND row_no = %s AND seat_no = %s FOR UPDATE",
+                    (match_id, sec, row_no, seat_no),
+                )
+                existing = cur.fetchone()
+                if existing:
+                    st = existing.get("status")
+                    hu = existing.get("held_until")
+                    is_expired = False
+                    if hu:
+                        hu_dt = hu if isinstance(hu, datetime) else datetime.fromisoformat(str(hu))
+                        is_expired = hu_dt <= datetime.utcnow()
+                    if st == "taken":
+                        conflicts.append(label)
+                        continue
+                    if st == "held" and not is_expired and existing.get("user_id") != user["id"]:
+                        conflicts.append(label)
+                        continue
+                    cur.execute(
+                        "UPDATE seat_reservations SET status = 'held', user_id = %s, held_until = %s WHERE id = %s",
+                        (user["id"], expires_at, existing["id"]),
+                    )
+                else:
+                    cur.execute(
+                        "INSERT INTO seat_reservations (match_id, section, row_no, seat_no, status, user_id, held_until) VALUES (%s, %s, %s, %s, 'held', %s, %s)",
+                        (match_id, sec, row_no, seat_no, user["id"], expires_at),
+                    )
+                held_labels.append(label)
+
+            if conflicts:
+                conn.rollback()
+                cur.close()
+                self._send_json(409, {"ok": False, "error": "بعض المقاعد محجوزة بالفعل أو قيد الدفع من مستخدم آخر", "conflicts": conflicts})
+                return
+
+            conn.commit()
+            cur.close()
+            self._send_json(200, {"ok": True, "heldSeats": held_labels, "heldUntil": expires_at, "ttlMinutes": ttl_minutes})
+        except Exception as exc:
+            if conn:
+                conn.rollback()
+            tb = traceback.format_exc()
+            print(f"[HOLD SEATS TRACEBACK]\n{tb}", flush=True)
+            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc)})
+        finally:
+            if conn:
+                conn.close()
+
+    def _handle_release_seats(self):
+        try:
+            data = self._read_json_body()
+        except Exception:
+            self._send_json(400, {"ok": False, "error": "Invalid JSON"})
+            return
+        match_id = (data.get("match_id") or data.get("matchId") or "").strip()
+        seats = data.get("seats") or []
+        if not match_id or not isinstance(seats, list):
+            self._send_json(400, {"ok": False, "error": "match_id and seats are required"})
+            return
+        conn = None
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor(dictionary=True)
+            user = get_auth_user(cur, self.headers.get("Authorization"))
+            if not user:
+                cur.close()
+                self._send_json(401, {"ok": False, "error": "Unauthorized"})
+                return
+            for s in seats:
+                sec = normalize_section_code(str(s.get("section") or "FIRST"))
+                row_no = int(s.get("row_no") or 1)
+                seat_no = int(s.get("seat_no") or 1)
+                cur.execute(
+                    "DELETE FROM seat_reservations WHERE match_id = %s AND section = %s AND row_no = %s AND seat_no = %s AND status = 'held' AND user_id = %s",
+                    (match_id, sec, row_no, seat_no, user["id"]),
+                )
+            conn.commit()
+            cur.close()
+            self._send_json(200, {"ok": True})
+        except Exception as exc:
+            if conn:
+                conn.rollback()
+            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc)})
         finally:
             if conn:
                 conn.close()
@@ -1001,7 +1210,7 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             return
         _seen_seats = set()
         for _s in seats:
-            _key = (str(_s.get("section") or "").upper(), str(_s.get("row_no") or 1), str(_s.get("seat_no") or 1))
+            _key = (normalize_section_code(str(_s.get("section") or "FIRST")), int(_s.get("row_no") or 1), int(_s.get("seat_no") or 1))
             if _key in _seen_seats:
                 self._send_json(400, {"ok": False, "error": "The same seat was selected twice"})
                 return
@@ -1010,6 +1219,7 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         try:
             conn = get_db_connection()
             cur = conn.cursor(dictionary=True)
+            ensure_seat_reservations_schema(cur)
             user = get_auth_user(cur, self.headers.get("Authorization"))
             if not user:
                 fallback_email = (data.get("userEmail") or "").strip().lower()
@@ -1020,9 +1230,12 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 cur.close()
                 self._send_json(401, {"ok": False, "error": "Please log in to book tickets"})
                 return
+
+            conn.start_transaction()
             cur.execute("SELECT * FROM matches WHERE id = %s AND status = 'on_sale'", (match_id,))
             match = cur.fetchone()
             if not match:
+                conn.rollback()
                 cur.close()
                 self._send_json(404, {"ok": False, "error": "Match not found or not on sale"})
                 return
@@ -1030,13 +1243,47 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             total_amount = 0
             prepared_seats = []
             for s in seats:
-                section = str(s.get("section") or "Third").strip()[:10]
+                section = normalize_section_code(str(s.get("section") or "THIRD"))
                 row_no = int(s.get("row_no") or 1)
                 seat_no = int(s.get("seat_no") or 1)
                 holder_name = str(s.get("holder_name") or user["name"]).strip()[:80] or user["name"]
+
+                cur.execute(
+                    "SELECT code FROM tickets WHERE match_id = %s AND section = %s AND row_no = %s AND seat_no = %s AND status != 'Cancelled' LIMIT 1",
+                    (match_id, section, row_no, seat_no),
+                )
+                if cur.fetchone():
+                    conn.rollback()
+                    cur.close()
+                    self._send_json(409, {"ok": False, "error": f"المقعد {section} صف {row_no} مقعد {seat_no} محجوز بالفعل"})
+                    return
+
+                cur.execute(
+                    "SELECT id, status, user_id, held_until FROM seat_reservations WHERE match_id = %s AND section = %s AND row_no = %s AND seat_no = %s FOR UPDATE",
+                    (match_id, section, row_no, seat_no),
+                )
+                res_row = cur.fetchone()
+                if res_row:
+                    hu = res_row.get("held_until")
+                    is_expired = False
+                    if hu:
+                        hu_dt = hu if isinstance(hu, datetime) else datetime.fromisoformat(str(hu))
+                        is_expired = hu_dt <= datetime.utcnow()
+                    if res_row.get("status") == "taken":
+                        conn.rollback()
+                        cur.close()
+                        self._send_json(409, {"ok": False, "error": f"المقعد {section} صف {row_no} مقعد {seat_no} محجوز بالفعل"})
+                        return
+                    if res_row.get("status") == "held" and not is_expired and res_row.get("user_id") != user["id"]:
+                        conn.rollback()
+                        cur.close()
+                        self._send_json(409, {"ok": False, "error": f"المقعد {section} صف {row_no} مقعد {seat_no} محجوز مؤقتًا من مستخدم آخر"})
+                        return
+
                 unit_price = int(round(base_price * section_price_multiplier(section)))
                 total_amount += unit_price
                 prepared_seats.append((section, row_no, seat_no, holder_name, unit_price))
+
             cur.execute("INSERT INTO orders (user_id, match_id, total_amount, status) VALUES (%s, %s, %s, 'paid')", (user["id"], match_id, total_amount))
             order_id = cur.lastrowid
             cur.execute(
@@ -1051,7 +1298,7 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                     (code, order_id, match_id, user["id"], section, row_no, seat_no, holder_name, unit_price),
                 )
                 cur.execute(
-                    "INSERT INTO seat_reservations (match_id, section, row_no, seat_no, status, user_id) VALUES (%s, %s, %s, %s, 'taken', %s) ON DUPLICATE KEY UPDATE status = 'taken', user_id = VALUES(user_id), held_until = NULL",
+                    "INSERT INTO seat_reservations (match_id, section, row_no, seat_no, status, user_id, held_until) VALUES (%s, %s, %s, %s, 'taken', %s, NULL) ON DUPLICATE KEY UPDATE status = 'taken', user_id = VALUES(user_id), held_until = NULL",
                     (match_id, section, row_no, seat_no, user["id"]),
                 )
                 prefix = section_column_prefix(section)
