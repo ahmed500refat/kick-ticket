@@ -777,7 +777,6 @@ function openUpdateProfileModal(onSaved) {
     if (typeof onSaved === 'function') onSaved(nextUser);
   };
 }
-
 function initAccountPage() {
   const box = document.getElementById('account-page');
   if (!box) return;
@@ -806,6 +805,7 @@ function initAccountPage() {
   const gridItems = isGate
     ? `
       <div class="kt-account-item"><span>👤 Full name</span><b>${esc(gateDisplayName)}</b></div>
+      <div class="kt-account-item"><span>📧 Email</span><b>${esc(user.email || 'gate@kickticket.local')}</b></div>
       <div class="kt-account-item"><span>🛡️ Account type</span><b>Gate Staff</b></div>
     `
     : isAdmin
