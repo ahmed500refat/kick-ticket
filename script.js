@@ -787,8 +787,7 @@ function initAccountPage() {
   const isAdmin = isAdminUser(user);
   const isGate = !isAdmin && isGateStaffUser(user);
   const role = isAdmin ? 'Admin' : isGate ? 'Gate Staff' : 'Fan';
-  const rawUsername = isGate ? (user.username || 'admin') : (user.username || '');
-  const username = rawUsername ? '@' + String(rawUsername).replace(/^@/, '') : '';
+  const username = user.username ? '@' + String(user.username).replace(/^@/, '') : '';
   let ticketsCount = 0;
   try { ticketsCount = (getTickets() || []).length; } catch (_) {}
 
@@ -801,40 +800,70 @@ function initAccountPage() {
     box.parentElement.insertBefore(back, box);
   }
 
+  const gateDisplayName = 'Gate';
+  const headingText = isGate ? gateDisplayName : (user.name || user.email || 'My Account');
+
+  const gridItems = isGate
+    ? `
+      <div class="kt-account-item"><span>👤 Full name</span><b>${esc(gateDisplayName)}</b></div>
+      <div class="kt-account-item"><span>🛡️ Account type</span><b>Gate Staff</b></div>
+    `
+    : isAdmin
+      ? `
+        <div class="kt-account-item"><span>👤 Full name</span><b>${esc(user.name || 'Admin')}</b></div>
+        <div class="kt-account-item"><span>📧 Email</span><b>${esc(user.email || '—')}</b></div>
+        <div class="kt-account-item"><span>🛡️ Account type</span><b>Admin</b></div>
+      `
+      : `
+        <div class="kt-account-item"><span>👤 Full name</span><b>${esc(user.name || '—')}</b></div>
+        <div class="kt-account-item"><span>🔖 Username</span><b>${esc(username || '—')}</b></div>
+        <div class="kt-account-item"><span>📧 Email</span><b>${esc(user.email || '—')}</b></div>
+        <div class="kt-account-item"><span>📱 Phone</span><b>${esc(user.phone || '—')}</b></div>
+        <div class="kt-account-item"><span>🛡️ Account type</span><b>${esc(role)}</b></div>
+        <div class="kt-account-item"><span>🎟️ My tickets</span><b>${ticketsCount}</b></div>
+      `;
+
+  const actionsHtml = isGate
+    ? `
+      <div class="kt-account-actions">
+        <button class="btn alt kt-logout-btn" type="button" id="account-logout">🚪 Logout</button>
+      </div>
+    `
+    : `
+      <div class="kt-account-actions">
+        <button class="btn" type="button" id="account-update">✏️ Update Profile</button>
+        <button class="btn alt kt-logout-btn" type="button" id="account-logout">🚪 Logout</button>
+      </div>
+    `;
+
   box.innerHTML = `
     <div class="kt-account-head">
-      <span class="kt-account-avatar">${esc(getUserInitials(user))}</span>
+      <span class="kt-account-avatar">${esc(isGate ? 'G' : getUserInitials(user))}</span>
       <div class="kt-account-names">
-        <h1>${esc(user.name || user.email || 'My Account')}</h1>
-        ${username ? `<span class="muted">${esc(username)}</span>` : ''}
+        <h1>${esc(headingText)}</h1>
+        ${!isGate && !isAdmin && username ? `<span class="muted">${esc(username)}</span>` : ''}
       </div>
     </div>
 
     <div class="kt-account-grid">
-      <div class="kt-account-item"><span>👤 ${isGate ? 'Staff name' : 'Full name'}</span><b>${esc(user.name || '—')}</b></div>
-      <div class="kt-account-item"><span>🔖 Username</span><b>${esc(username || '—')}</b></div>
-      ${isGate ? '' : `<div class="kt-account-item"><span>📧 Email</span><b>${esc(user.email || '—')}</b></div>`}
-      ${isGate ? '' : `<div class="kt-account-item"><span>📱 Phone</span><b>${esc(user.phone || '—')}</b></div>`}
-      <div class="kt-account-item"><span>🛡️ Account type</span><b>${esc(role)}</b></div>
-      ${role === 'Fan' ? `<div class="kt-account-item"><span>🎟️ My tickets</span><b>${ticketsCount}</b></div>` : ''}
+      ${gridItems}
     </div>
 
-    ${isGate ? `<div class="muted" style="font-size:13px;margin-top:10px">🔒 Password changes are managed by the Admin only. Email cannot be edited.</div>` : ''}
-
-    <div class="kt-account-actions">
-      <button class="btn" type="button" id="account-update">✏️ Update Profile</button>
-      <button class="btn alt kt-logout-btn" type="button" id="account-logout">🚪 Logout</button>
-    </div>
+    ${actionsHtml}
   `;
 
-  box.querySelector('#account-update').addEventListener('click', () => {
-    openUpdateProfileModal(() => {
-      updateNavbarAuth();
-      initAccountPage();
+  const updateBtn = box.querySelector('#account-update');
+  if (updateBtn) {
+    updateBtn.addEventListener('click', () => {
+      openUpdateProfileModal(() => {
+        updateNavbarAuth();
+        initAccountPage();
+      });
     });
-  });
+  }
   box.querySelector('#account-logout').addEventListener('click', performLogout);
 }
+
 
 
 function updateNavbarAuth() {
