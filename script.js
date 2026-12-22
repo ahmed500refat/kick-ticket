@@ -815,7 +815,8 @@ function initAccountPage() {
   if (!document.getElementById('kt-back-home')) {
     const back = document.createElement('div');
     back.className = 'kt-back-row';
-    back.innerHTML = `<a id="kt-back-home" class="kt-back-link" href="index.html" aria-label="${esc(L('Back to home', 'الرجوع للرئيسية'))}">
+    const homeHref = isAdmin ? 'admin.html' : 'index.html';
+    back.innerHTML = `<a id="kt-back-home" class="kt-back-link" href="${homeHref}" aria-label="${esc(L('Back to home', 'الرجوع للرئيسية'))}">
       <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span>${esc(L('Home', 'الرئيسية'))}</span></a>`;
     box.parentElement.insertBefore(back, box);
@@ -845,6 +846,18 @@ function initAccountPage() {
         <div class="kt-account-item"><span>🎟️ My tickets</span><b>${ticketsCount}</b></div>
       `;
 
+  const adminGateBox = isAdmin
+    ? `
+      <div class="kt-account-item" style="grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+        <div>
+          <span>🔐 Gate Staff Access</span>
+          <div class="muted" style="font-size:12px;margin-top:2px">${esc(L('Manage Gate login email and password', 'إدارة إيميل وباسورد دخول البوابة'))}</div>
+        </div>
+        <button class="btn sm" type="button" id="admin-open-gate-access">${esc(L('Open Gate Access', 'دخول الجيت أكسس'))}</button>
+      </div>
+    `
+    : '';
+
   const actionsHtml = isGate
     ? `
       <div class="kt-account-actions">
@@ -852,12 +865,18 @@ function initAccountPage() {
       </div>
       <p class="muted" style="font-size:13px;margin-top:10px">${esc(L('Profile changes are managed by the Admin only. Gate cannot edit anything.', 'التعديل من خلال الأدمن فقط، والـ Gate لا يقدر يعدّل في أي حاجة.'))}</p>
     `
-    : `
-      <div class="kt-account-actions">
-        <button class="btn" type="button" id="account-update">✏️ Update Profile</button>
-        <button class="btn alt kt-logout-btn" type="button" id="account-logout">🚪 Logout</button>
-      </div>
-    `;
+    : isAdmin
+      ? `
+        <div class="kt-account-actions">
+          <button class="btn alt kt-logout-btn" type="button" id="account-logout">🚪 Logout</button>
+        </div>
+      `
+      : `
+        <div class="kt-account-actions">
+          <button class="btn" type="button" id="account-update">✏️ Update Profile</button>
+          <button class="btn alt kt-logout-btn" type="button" id="account-logout">🚪 Logout</button>
+        </div>
+      `;
 
   box.innerHTML = `
     <div class="kt-account-head">
@@ -870,6 +889,7 @@ function initAccountPage() {
 
     <div class="kt-account-grid">
       ${gridItems}
+      ${adminGateBox}
     </div>
 
     ${actionsHtml}
@@ -884,6 +904,20 @@ function initAccountPage() {
       });
     });
   }
+
+  const openGateBtn = box.querySelector('#admin-open-gate-access');
+  if (openGateBtn) {
+    openGateBtn.addEventListener('click', () => {
+      const modal = document.getElementById('gate-access-modal');
+      if (modal) {
+        modal.hidden = false;
+        document.getElementById('gate-email-input')?.focus();
+      } else {
+        window.location.href = 'admin.html#gate-access';
+      }
+    });
+  }
+
   box.querySelector('#account-logout').addEventListener('click', performLogout);
 }
 
