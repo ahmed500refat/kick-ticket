@@ -597,13 +597,15 @@ function getSelectedMatch() {
   const id = localStorage.getItem('selectedMatch') || matches[0]?.id;
   return matches.find(m => String(m.id) === String(id)) || matches[0];
 }
-
 function openUpdateProfileModal(onSaved) {
   const user = getCurrentUser();
   if (!user) {
     window.location.href = 'login.html';
     return;
   }
+
+  const isAdmin = isAdminUser(user);
+  const isGate = !isAdmin && isGateStaffUser(user);
 
   let modal = document.getElementById('kt-update-profile-modal');
   if (!modal) {
@@ -619,25 +621,28 @@ function openUpdateProfileModal(onSaved) {
         </div>
         <form id="kt-up-form" style="display:flex;flex-direction:column;gap:12px">
           <div class="kt-field">
-            <label for="kt-up-name">Full Name</label>
+            <label for="kt-up-name" id="kt-up-name-label">Full Name</label>
             <input type="text" id="kt-up-name" required placeholder="Your name" />
           </div>
           <div class="kt-field">
-            <label for="kt-up-username">Username (optional)</label>
+            <label for="kt-up-username" id="kt-up-username-label">Username</label>
             <input type="text" id="kt-up-username" placeholder="@username or username" />
           </div>
-          <div class="kt-field">
+          <div class="kt-field" id="kt-up-phone-wrap">
             <label for="kt-up-phone">Phone Number</label>
             <input type="tel" id="kt-up-phone" placeholder="01xxxxxxxxx" />
           </div>
-          <div class="kt-field">
+          <div class="kt-field" id="kt-up-email-wrap">
             <label for="kt-up-email">Email (Gmail)</label>
             <input type="email" id="kt-up-email" readonly style="opacity:0.75;cursor:not-allowed" />
           </div>
-          <div class="kt-field">
+          <div class="kt-field" id="kt-up-pw-wrap">
             <label for="kt-up-current-pw">Current Password (required to save)</label>
-            <input type="password" id="kt-up-current-pw" required autocomplete="current-password" placeholder="Enter your password" />
+            <input type="password" id="kt-up-current-pw" autocomplete="current-password" placeholder="Enter your password" />
             <button type="button" id="kt-up-forgot" style="background:none;border:none;color:#38bdf8;cursor:pointer;padding:0;margin-top:6px;font-size:13px;text-decoration:underline;align-self:flex-start">نسيت كلمة السر؟</button>
+          </div>
+          <div id="kt-up-gate-note" class="muted" style="font-size:12px;line-height:1.5" hidden>
+            Password changes for Gate accounts are managed by the Admin only. Email cannot be changed.
           </div>
           <div id="kt-up-err" style="color:#FCA5A5;font-size:13px;min-height:16px"></div>
           <div class="row" style="justify-content:flex-end;gap:8px;margin-top:4px">
@@ -651,17 +656,36 @@ function openUpdateProfileModal(onSaved) {
   }
 
   const nameInput = modal.querySelector('#kt-up-name');
+  const nameLabel = modal.querySelector('#kt-up-name-label');
   const userInput = modal.querySelector('#kt-up-username');
+  const userLabel = modal.querySelector('#kt-up-username-label');
+  const phoneWrap = modal.querySelector('#kt-up-phone-wrap');
   const phoneInput = modal.querySelector('#kt-up-phone');
+  const emailWrap = modal.querySelector('#kt-up-email-wrap');
   const emailInput = modal.querySelector('#kt-up-email');
+  const pwWrap = modal.querySelector('#kt-up-pw-wrap');
+  const currentPwInput = modal.querySelector('#kt-up-current-pw');
+  const gateNote = modal.querySelector('#kt-up-gate-note');
   const errBox = modal.querySelector('#kt-up-err');
   const form = modal.querySelector('#kt-up-form');
-  const currentPwInput = modal.querySelector('#kt-up-current-pw');
+
+  nameLabel.textContent = isGate ? 'Staff Name (required)' : 'Full Name';
+  userLabel.textContent = isGate ? 'Admin / Shift Username (required)' : 'Username (optional)';
+  userInput.required = isGate;
+  userInput.placeholder = isGate ? 'admin' : '@username or username';
+
+  phoneWrap.hidden = isGate;
+  emailWrap.hidden = isGate;
+  pwWrap.hidden = isGate;
+  gateNote.hidden = !isGate;
+
+  currentPwInput.required = !isGate;
   currentPwInput.value = '';
-  if (typeof attachPasswordEyeToggle === 'function' && !currentPwInput.dataset.eye) {
+  if (!isGate && typeof attachPasswordEyeToggle === 'function' && !currentPwInput.dataset.eye) {
     currentPwInput.dataset.eye = '1';
     try { attachPasswordEyeToggle(currentPwInput); } catch (_) {}
   }
+
   modal.querySelector('#kt-up-forgot').onclick = () => {
     localStorage.setItem('returnTo', getCurrentPageName() || 'index.html');
     window.location.href = 'login.html?forgot=1';
@@ -684,10 +708,17 @@ function openUpdateProfileModal(onSaved) {
     e.preventDefault();
     errBox.textContent = '';
     const updatedName = nameInput.value.trim();
-    const updatedUsername = userInput.value.trim();
+    const updatedUsername = userInput.value.trim().replace(/^@+/, '');
     const updatedPhone = phoneInput.value.trim();
+
     if (!updatedName) {
       errBox.textContent = 'Please enter your name.';
+      nameInput.focus();
+      return;
+    }
+    if (isGate && !updatedUsername) {
+      errBox.textContent = 'Username is required for Gate accounts.';
+      userInput.focus();
       return;
     }
 
@@ -695,17 +726,17 @@ function openUpdateProfileModal(onSaved) {
       ...user,
       name: updatedName,
       username: updatedUsername,
-      phone: updatedPhone
+      phone: isGate ? user.phone : updatedPhone,
+      email: user.email
     };
 
-    const currentPassword = currentPwInput.value;
-    if (!currentPassword) {
-      errBox.textContent = 'اكتب كلمة السر الحالية علشان تحفظ التعديلات.';
-      currentPwInput.focus();
-      return;
-    }
-
-    if (!isAdminUser(user) && !isGateStaffUser(user)) {
+    if (!isAdmin && !isGate) {
+      const currentPassword = currentPwInput.value;
+      if (!currentPassword) {
+        errBox.textContent = 'اكتب كلمة السر الحالية علشان تحفظ التعديلات.';
+        currentPwInput.focus();
+        return;
+      }
       const saveBtn = modal.querySelector('#kt-up-save');
       saveBtn.disabled = true;
       try {
@@ -719,7 +750,9 @@ function openUpdateProfileModal(onSaved) {
             current_password: currentPassword
           })
         });
-        if (res?.user) Object.assign(nextUser, res.user);
+        if (res?.user) {
+          Object.assign(nextUser, res.user, { email: user.email });
+        }
       } catch (err) {
         saveBtn.disabled = false;
         if (err.status === 403) {
@@ -741,6 +774,63 @@ function openUpdateProfileModal(onSaved) {
     closeModal();
     if (typeof onSaved === 'function') onSaved(nextUser);
   };
+}
+
+function initAccountPage() {
+  const box = document.getElementById('account-page');
+  if (!box) return;
+  const user = getCurrentUser();
+  if (!user) return;
+
+  const isAdmin = isAdminUser(user);
+  const isGate = !isAdmin && isGateStaffUser(user);
+  const role = isAdmin ? 'Admin' : isGate ? 'Gate Staff' : 'Fan';
+  const username = user.username ? '@' + String(user.username).replace(/^@/, '') : '';
+  let ticketsCount = 0;
+  try { ticketsCount = (getTickets() || []).length; } catch (_) {}
+
+  if (!document.getElementById('kt-back-home')) {
+    const back = document.createElement('div');
+    back.className = 'kt-back-row';
+    back.innerHTML = `<a id="kt-back-home" class="kt-back-link" href="index.html" aria-label="${esc(L('Back to home', 'الرجوع للرئيسية'))}">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>${esc(L('Home', 'الرئيسية'))}</span></a>`;
+    box.parentElement.insertBefore(back, box);
+  }
+
+  box.innerHTML = `
+    <div class="kt-account-head">
+      <span class="kt-account-avatar">${esc(getUserInitials(user))}</span>
+      <div class="kt-account-names">
+        <h1>${esc(user.name || user.email || 'My Account')}</h1>
+        ${username ? `<span class="muted">${esc(username)}</span>` : ''}
+      </div>
+    </div>
+
+    <div class="kt-account-grid">
+      <div class="kt-account-item"><span>👤 ${isGate ? 'Staff name' : 'Full name'}</span><b>${esc(user.name || '—')}</b></div>
+      <div class="kt-account-item"><span>🔖 ${isGate ? 'Shift / Admin username' : 'Username'}</span><b>${esc(username || '—')}</b></div>
+      ${isGate ? '' : `<div class="kt-account-item"><span>📧 Email</span><b>${esc(user.email || '—')}</b></div>`}
+      ${isGate ? '' : `<div class="kt-account-item"><span>📱 Phone</span><b>${esc(user.phone || '—')}</b></div>`}
+      <div class="kt-account-item"><span>🛡️ Account type</span><b>${esc(role)}</b></div>
+      ${role === 'Fan' ? `<div class="kt-account-item"><span>🎟️ My tickets</span><b>${ticketsCount}</b></div>` : ''}
+    </div>
+
+    ${isGate ? `<div class="muted" style="font-size:13px;margin-top:10px">🔒 Password changes are managed by the Admin only. Email cannot be edited.</div>` : ''}
+
+    <div class="kt-account-actions">
+      <button class="btn" type="button" id="account-update">✏️ Update Profile</button>
+      <button class="btn alt kt-logout-btn" type="button" id="account-logout">🚪 Logout</button>
+    </div>
+  `;
+
+  box.querySelector('#account-update').addEventListener('click', () => {
+    openUpdateProfileModal(() => {
+      updateNavbarAuth();
+      initAccountPage();
+    });
+  });
+  box.querySelector('#account-logout').addEventListener('click', performLogout);
 }
 
 function updateNavbarAuth() {
