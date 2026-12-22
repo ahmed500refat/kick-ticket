@@ -292,6 +292,37 @@ def get_auth_user(cursor, auth_header: str | None) -> dict | None:
     return {"id": row[0], "name": row[1], "username": None, "email": row[2], "phone": row[3], "role": row[4]}
 
 
+HOLD_MINUTES = 10
+
+
+class SeatUnavailable(Exception):
+    pass
+
+
+def claim_seats(cur, user_id, match_id, seats):
+    """Hold (section, row_no, seat_no) seats for one user, or raise SeatUnavailable.
+
+    Needs a UNIQUE key on seat_reservations (match_id, section, row_no, seat_no).
+    An existing hold of the same user keeps its original expiry time.
+    """
+    for section, row_no, seat_no in sorted(seats):
+        key = (match_id, section, row_no, seat_no)
+        where = "match_id = %s AND section = %s AND row_no = %s AND seat_no = %s"
+        cur.execute(f"DELETE FROM seat_reservations WHERE {where} AND status = 'held' AND held_until < NOW()", key)
+        cur.execute(f"SELECT 1 FROM tickets WHERE {where} AND status != 'Cancelled' LIMIT 1", key)
+        if cur.fetchall():
+            raise SeatUnavailable()
+        cur.execute(
+            "INSERT IGNORE INTO seat_reservations (match_id, section, row_no, seat_no, status, user_id, held_until) "
+            f"VALUES (%s, %s, %s, %s, 'held', %s, NOW() + INTERVAL {HOLD_MINUTES} MINUTE)",
+            key + (user_id,),
+        )
+        cur.execute(f"SELECT status, user_id FROM seat_reservations WHERE {where} FOR UPDATE", key)
+        row = cur.fetchone()
+        if not row or row["status"] != "held" or row["user_id"] != user_id:
+            raise SeatUnavailable()
+
+
 def section_price_multiplier(section: str) -> float:
     s = (section or "").strip().lower()
     if "first" in s or "1" in s or "أولى" in s or "اولى" in s:
@@ -401,6 +432,9 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         if path == "/api/auth/reset-password":
             self._handle_reset_password()
             return
+        if path == "/api/holds":
+            self._handle_hold_seats()
+            return
         if path == "/api/orders":
             self._handle_create_order()
             return
@@ -482,7 +516,12 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             taken_by_match = {}
             held_by_match = {}
             try:
-                cur.execute("SELECT match_id, section, row_no, seat_no, status FROM seat_reservations WHERE status IN ('taken', 'held')")
+                viewer = get_auth_user(cur, self.headers.get("Authorization"))
+                cur.execute(
+                    "SELECT match_id, section, row_no, seat_no, status FROM seat_reservations "
+                    "WHERE status = 'taken' OR (status = 'held' AND held_until > NOW() AND user_id != %s)",
+                    (viewer["id"] if viewer else 0,),
+                )
                 for r in cur.fetchall():
                     mid = str(r.get("match_id", ""))
                     sec = str(r.get("section") or "FIRST").strip().upper()
@@ -976,6 +1015,47 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             if conn:
                 conn.close()
 
+    def _handle_hold_seats(self):
+        conn = None
+        try:
+            data = self._read_json_body()
+            match_id = str(data.get("matchId") or "").strip()
+            seats = {(str(s["section"]).strip()[:10], int(s["row_no"]), int(s["seat_no"])) for s in data["seats"]}
+            if not match_id or not 1 <= len(seats) <= 6:
+                raise ValueError()
+        except Exception:
+            self._send_json(400, {"ok": False, "error": "Invalid request"})
+            return
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor(dictionary=True)
+            user = get_auth_user(cur, self.headers.get("Authorization"))
+            if not user:
+                self._send_json(401, {"ok": False, "error": "Please log in again to book tickets"})
+                return
+            # Release this user's earlier holds that are no longer selected
+            cur.execute("SELECT section, row_no, seat_no FROM seat_reservations WHERE match_id = %s AND user_id = %s AND status = 'held'", (match_id, user["id"]))
+            for r in cur.fetchall():
+                if (r["section"], r["row_no"], r["seat_no"]) not in seats:
+                    cur.execute("DELETE FROM seat_reservations WHERE match_id = %s AND section = %s AND row_no = %s AND seat_no = %s AND status = 'held'", (match_id, r["section"], r["row_no"], r["seat_no"]))
+            claim_seats(cur, user["id"], match_id, seats)
+            marks = " OR ".join(["(section = %s AND row_no = %s AND seat_no = %s)"] * len(seats))
+            cur.execute(f"SELECT TIMESTAMPDIFF(SECOND, NOW(), MIN(held_until)) AS left_s FROM seat_reservations WHERE match_id = %s AND ({marks})", (match_id, *[v for s in seats for v in s]))
+            left = int(cur.fetchone()["left_s"] or 0)
+            conn.commit()
+            self._send_json(200, {"ok": True, "secondsLeft": left})
+        except SeatUnavailable:
+            conn.rollback()
+            self._send_json(409, {"ok": False, "error": "حد تاني حاجز أو اشترى الكرسي ده، اختار كرسي غيره"})
+        except Exception as exc:
+            if conn:
+                conn.rollback()
+            print(f"[HOLD TRACEBACK]\n{traceback.format_exc()}", flush=True)
+            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc)})
+        finally:
+            if conn:
+                conn.close()
+
     def _handle_create_order(self):
         try:
             data = self._read_json_body()
@@ -1012,11 +1092,6 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             cur = conn.cursor(dictionary=True)
             user = get_auth_user(cur, self.headers.get("Authorization"))
             if not user:
-                fallback_email = (data.get("userEmail") or "").strip().lower()
-                if fallback_email:
-                    cur.execute("SELECT id, name, email, phone, role FROM users WHERE LOWER(email) = LOWER(%s) LIMIT 1", (fallback_email,))
-                    user = cur.fetchone()
-            if not user:
                 cur.close()
                 self._send_json(401, {"ok": False, "error": "Please log in to book tickets"})
                 return
@@ -1037,6 +1112,7 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 unit_price = int(round(base_price * section_price_multiplier(section)))
                 total_amount += unit_price
                 prepared_seats.append((section, row_no, seat_no, holder_name, unit_price))
+            claim_seats(cur, user["id"], match_id, [p[:3] for p in prepared_seats])
             cur.execute("INSERT INTO orders (user_id, match_id, total_amount, status) VALUES (%s, %s, %s, 'paid')", (user["id"], match_id, total_amount))
             order_id = cur.lastrowid
             cur.execute(
@@ -1069,6 +1145,9 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             if user.get("email"):
                 email_sent, _ = send_ticket_qr_email(user["email"], user["name"], email_match, created_tickets)
             self._send_json(201, {"ok": True, "order_id": order_id, "total_amount": total_amount, "email_sent": email_sent, "tickets": created_tickets})
+        except SeatUnavailable:
+            conn.rollback()
+            self._send_json(409, {"ok": False, "error": "One or more selected seats are already taken"})
         except MySQLError as exc:
             if conn:
                 conn.rollback()

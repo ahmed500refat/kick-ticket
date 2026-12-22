@@ -308,6 +308,7 @@ function injectMobilePolishStyles() {
     img, video, canvas, svg, iframe, table { max-width: 100%; }
     .seats, #seats-container { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
     .seat-row { width: max-content; margin-left: auto; margin-right: auto; }
+    .seat.held { background: #f59e0b !important; border-color: #f59e0b !important; cursor: not-allowed; }
     .seat.taken, .seat[disabled].taken {
       background: #475569 !important;
       color: #cbd5e1 !important;
@@ -1381,6 +1382,26 @@ function initSeatsPage() {
   const takenSet = new Set((match?.takenSeats || []).map(normSeatKey));
   const heldSet = new Set((match?.heldSeats || []).map(normSeatKey));
 
+  // Refresh held/taken seats every 5 seconds
+  const refreshSeats = async () => {
+    try {
+      const data = await apiRequest('/matches');
+      const fresh = (data.matches || []).find(m => String(m.id) === String(match.id));
+      if (!fresh) return;
+      const signature = () => JSON.stringify([[...takenSet].sort(), [...heldSet].sort()]);
+      const before = signature();
+      takenSet.clear();
+      heldSet.clear();
+      (fresh.takenSeats || []).forEach(s => takenSet.add(normSeatKey(s)));
+      (fresh.heldSeats || []).forEach(s => heldSet.add(normSeatKey(s)));
+      if (signature() === before) return;
+      [...picked.keys()].forEach(k => { if (takenSet.has(k) || heldSet.has(k)) picked.delete(k); });
+      renderSeatsForRow();
+    } catch (_) {}
+  };
+  clearInterval(window.__ktSeatPoll);
+  window.__ktSeatPoll = setInterval(refreshSeats, 5000);
+
   const getTierInfo = tierKey => {
     const base = TIER_CONFIG[tierKey];
     const srv = match?.tiers?.[tierKey];
@@ -1581,14 +1602,35 @@ function initSeatsPage() {
 
   if (continueBtn) {
     continueBtn.disabled = picked.size === 0;
-    continueBtn.onclick = () => {
+    continueBtn.onclick = async () => {
       if (!picked.size) return;
+      continueBtn.disabled = true;
+      try {
+        await holdSeats(match.id, [...picked.values()]);
+      } catch (e) {
+        if (e.status) {
+          alert(e.message);
+          continueBtn.disabled = false;
+          await refreshSeats();
+          return;
+        }
+      }
       window.location.href = 'checkout.html';
     };
   }
 
   renderRowsDropdown();
   renderSeatsForRow();
+}
+
+function holdSeats(matchId, seats) {
+  return apiRequest('/holds', {
+    method: 'POST',
+    body: JSON.stringify({
+      matchId,
+      seats: seats.map(s => ({ section: s.section, row_no: Number(s.row) || 1, seat_no: Number(s.seat) || 1 }))
+    })
+  });
 }
 
 function getPickedSeats() {
@@ -1635,9 +1677,18 @@ function initCheckoutPage() {
       const s = String(seconds % 60).padStart(2, '0');
       warnBox.textContent = `Seat held for ${m}:${s} minutes`;
       if (seconds > 0) seconds--;
+      else {
+        if (payBtn) payBtn.disabled = true;
+        window.location.href = 'seats.html';
+      }
     };
-    tick();
-    setInterval(tick, 1000);
+    // The remaining time comes from the server, so reloading does not reset it
+    holdSeats(match.id, seatList)
+      .then(res => { seconds = res.secondsLeft; })
+      .catch(e => {
+        if (e.status) { alert(e.message); window.location.href = 'seats.html'; }
+      })
+      .finally(() => { tick(); setInterval(tick, 1000); });
   }
 
   const markTaken = () => {
