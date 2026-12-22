@@ -936,6 +936,27 @@ function updateNavbarAuth() {
       window.location.href = 'login.html';
     }
   });
+  const gateModal = document.getElementById('gate-access-modal');
+const closeGateModalBtn = document.getElementById('close-gate-modal');
+
+if (isAdminUser() && getCurrentPageName() === 'admin.html' && gateModal) {
+  const adBtn = nav.querySelector('.profile-avatar-btn');
+  if (adBtn && adBtn.dataset.gateModalBound !== '1') {
+    adBtn.dataset.gateModalBound = '1';
+    adBtn.title = 'Gate Staff Access';
+    adBtn.addEventListener('click', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      gateModal.hidden = false;
+      document.getElementById('gate-email-input')?.focus();
+    }, true);
+  }
+
+  closeGateModalBtn?.addEventListener('click', () => { gateModal.hidden = true; });
+  gateModal.addEventListener('click', e => {
+    if (e.target === gateModal) gateModal.hidden = true;
+  });
+}
 }
 
 
