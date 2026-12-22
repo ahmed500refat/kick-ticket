@@ -2337,6 +2337,67 @@ function initAdminPage() {
       renderAdmin();
     });
   }
+  const gateForm = document.getElementById('gate-credentials-form');
+  const gateEmailInput = document.getElementById('gate-email-input');
+  const gatePwInput = document.getElementById('gate-password-input');
+  const gateMsg = document.getElementById('gate-creds-msg');
+  const genBtn = document.getElementById('gen-gate-pw-btn');
+
+  if (gateForm && gateEmailInput && gatePwInput) {
+    attachPasswordEyeToggle(gatePwInput);
+
+    const savedGateEmail = localStorage.getItem('gateStaffEmail') || GATE_STAFF_EMAILS[0] || 'gate@kickticket.local';
+    const savedGatePass = localStorage.getItem('gateStaffPass') || GATE_STAFF_PASS;
+    gateEmailInput.value = savedGateEmail;
+    gatePwInput.value = savedGatePass;
+
+    if (genBtn) {
+      genBtn.addEventListener('click', () => {
+        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789@#';
+        let pw = 'Gate';
+        for (let i = 0; i < 6; i++) pw += chars[Math.floor(Math.random() * chars.length)];
+        gatePwInput.value = pw;
+        gatePwInput.type = 'text';
+      });
+    }
+
+    gateForm.addEventListener('submit', async e => {
+      e.preventDefault();
+      if (gateMsg) gateMsg.textContent = '';
+      const newEmail = gateEmailInput.value.trim().toLowerCase();
+      const newPass = gatePwInput.value;
+
+      if (!newEmail || !newPass || newPass.length < 6) {
+        if (gateMsg) {
+          gateMsg.style.color = '#FCA5A5';
+          gateMsg.textContent = L('Please enter a valid email and a password of at least 6 characters.', 'أدخل إيميل صحيح وباسورد 6 حروف أو أكثر.');
+        }
+        return;
+      }
+
+      if (SERVER_ONLINE) {
+        try {
+          await apiRequest('/admin/gate-credentials', {
+            method: 'PUT',
+            body: JSON.stringify({ email: newEmail, password: newPass })
+          });
+        } catch (err) {
+          if (gateMsg) {
+            gateMsg.style.color = '#FCA5A5';
+            gateMsg.textContent = err.message || L('Could not save on server.', 'تعذر الحفظ على السيرفر.');
+          }
+          return;
+        }
+      }
+
+      localStorage.setItem('gateStaffEmail', newEmail);
+      localStorage.setItem('gateStaffPass', newPass);
+      if (gateMsg) {
+        gateMsg.style.color = '#4ade80';
+        gateMsg.textContent = L('Gate credentials updated successfully.', 'تم تحديث بيانات دخول الـ Gate بنجاح.');
+      }
+    });
+  }
   renderAdmin();
 }
 

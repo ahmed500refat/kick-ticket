@@ -384,12 +384,18 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/profile":
             self._handle_update_profile()
             return
+        if parsed.path == "/api/admin/gate-credentials":
+            self._handle_admin_update_gate_credentials()
+            return
         self._send_json(404, {"ok": False, "error": "Endpoint not found"})
 
     def do_PATCH(self):
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path == "/api/profile":
             self._handle_update_profile()
+            return
+        if parsed.path == "/api/admin/gate-credentials":
+            self._handle_admin_update_gate_credentials()
             return
         self._send_json(404, {"ok": False, "error": "Endpoint not found"})
 
@@ -809,6 +815,87 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             if conn:
                 conn.close()
 
+    def _handle_admin_update_gate_credentials(self):
+        try:
+            data = self._read_json_body()
+        except Exception:
+            self._send_json(400, {"ok": False, "error": "Invalid JSON"})
+            return
+
+        new_email = (data.get("email") or "").strip().lower()
+        new_password = data.get("password") or ""
+        if "@" not in new_email or len(new_password) < 6:
+            self._send_json(400, {"ok": False, "error": "Valid email and password (min 6 chars) are required"})
+            return
+
+        conn = None
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor(dictionary=True)
+            admin_user = get_auth_user(cur, self.headers.get("Authorization"))
+            if not admin_user:
+                cur.close()
+                self._send_json(401, {"ok": False, "error": "Unauthorized"})
+                return
+            if (admin_user.get("role") or "").lower() != "admin":
+                cur.close()
+                self._send_json(403, {"ok": False, "error": "Admin access required"})
+                return
+
+            cur.execute(
+                "SELECT id FROM users WHERE LOWER(email) = %s AND role NOT IN ('gate', 'staff') LIMIT 1",
+                (new_email,),
+            )
+            if cur.fetchone():
+                cur.close()
+                self._send_json(409, {"ok": False, "error": "Email is already used by another account"})
+                return
+
+            cur.execute("SELECT id FROM users WHERE role IN ('gate', 'staff') ORDER BY id ASC LIMIT 1")
+            gate_row = cur.fetchone()
+            pw_hash = hash_password(new_password)
+
+            if gate_row:
+                gate_id = gate_row["id"]
+                has_un = has_username_column(cur)
+                if has_un:
+                    cur.execute(
+                        "UPDATE users SET name = 'Gate', username = 'gate', email = %s, password_hash = %s WHERE id = %s",
+                        (new_email, pw_hash, gate_id),
+                    )
+                else:
+                    cur.execute(
+                        "UPDATE users SET name = 'Gate', email = %s, password_hash = %s WHERE id = %s",
+                        (new_email, pw_hash, gate_id),
+                    )
+                cur.execute("DELETE FROM sessions WHERE user_id = %s", (gate_id,))
+            else:
+                has_un = has_username_column(cur)
+                if has_un:
+                    cur.execute(
+                        "INSERT INTO users (name, username, email, phone, password_hash, role) VALUES ('Gate', 'gate', %s, NULL, %s, 'gate')",
+                        (new_email, pw_hash),
+                    )
+                else:
+                    cur.execute(
+                        "INSERT INTO users (name, email, phone, password_hash, role) VALUES ('Gate', %s, NULL, %s, 'gate')",
+                        (new_email, pw_hash),
+                    )
+                gate_id = cur.lastrowid
+
+            conn.commit()
+            cur.close()
+            self._send_json(200, {"ok": True, "gate": {"id": gate_id, "email": new_email, "role": "gate"}})
+        except Exception as exc:
+            if conn:
+                conn.rollback()
+            tb = traceback.format_exc()
+            print(f"[ADMIN GATE CREDS TRACEBACK]\n{tb}", flush=True)
+            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc)})
+        finally:
+            if conn:
+                conn.close()
+
     def _handle_create_order(self):
         try:
             data = self._read_json_body()
@@ -1099,4 +1186,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

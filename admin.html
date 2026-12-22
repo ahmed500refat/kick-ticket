@@ -28,6 +28,34 @@
         <button class="btn" type="submit">دخول</button>
       </form>
     </section>
+    <section class="card" id="gate-access-section" style="margin-top:20px">
+  <div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+    <div>
+      <h2 style="margin:0">Gate Staff Access</h2>
+      <div class="muted" style="font-size:13px">Manage the login email and password for Gate Staff</div>
+    </div>
+    <span class="chip ok">Active</span>
+  </div>
+
+  <form id="gate-credentials-form" style="display:flex;flex-direction:column;gap:12px;margin-top:12px">
+    <div class="kt-field">
+      <label for="gate-email-input">Gate Email</label>
+      <input type="email" id="gate-email-input" required placeholder="gate@kickticket.local" />
+    </div>
+
+    <div class="kt-field">
+      <label for="gate-password-input">Gate Password</label>
+      <input type="password" id="gate-password-input" required placeholder="Enter new password" />
+    </div>
+
+    <div id="gate-creds-msg" style="font-size:13px;min-height:18px"></div>
+
+    <div class="row" style="gap:8px;flex-wrap:wrap">
+      <button type="submit" class="btn sm" id="save-gate-creds-btn">Save Gate Credentials</button>
+      <button type="button" class="btn sm alt" id="gen-gate-pw-btn">Generate Password</button>
+    </div>
+  </form>
+</section>
 
     <main id="admin-content" style="filter:blur(12px);pointer-events:none;user-select:none">
       <div class="row">
