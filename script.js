@@ -597,6 +597,7 @@ function getSelectedMatch() {
   const id = localStorage.getItem('selectedMatch') || matches[0]?.id;
   return matches.find(m => String(m.id) === String(id)) || matches[0];
 }
+
 function openUpdateProfileModal(onSaved) {
   const user = getCurrentUser();
   if (!user) {
@@ -777,6 +778,7 @@ function openUpdateProfileModal(onSaved) {
     if (typeof onSaved === 'function') onSaved(nextUser);
   };
 }
+
 function applyMatchAndSeatBindings() {
   const match = getSelectedMatch();
   if (match) {
@@ -799,6 +801,7 @@ function applyMatchAndSeatBindings() {
   document.querySelectorAll('[data-seat-row]').forEach(el => (el.textContent = seat.row));
   document.querySelectorAll('[data-seat-number]').forEach(el => (el.textContent = seat.seat));
 }
+
 function initAccountPage() {
   const box = document.getElementById('account-page');
   if (!box) return;
@@ -908,13 +911,7 @@ function initAccountPage() {
   const openGateBtn = box.querySelector('#admin-open-gate-access');
   if (openGateBtn) {
     openGateBtn.addEventListener('click', () => {
-      const modal = document.getElementById('gate-access-modal');
-      if (modal) {
-        modal.hidden = false;
-        document.getElementById('gate-email-input')?.focus();
-      } else {
-        window.location.href = 'admin.html#gate-access';
-      }
+      window.location.href = 'admin.html#gate-access';
     });
   }
 
@@ -945,7 +942,6 @@ function updateNavbarAuth() {
   const authed = isUserAuthenticated();
   const initials = authed ? getUserInitials(user) : 'GF';
   const displayName = authed ? (user?.name || user?.email || 'Account') : 'Guest Fan';
-  const displayEmail = authed ? (user?.email || '') : 'Not signed in';
 
   let wrap = nav.querySelector('.profile-menu-wrap');
   if (!wrap) {
@@ -970,30 +966,7 @@ function updateNavbarAuth() {
       window.location.href = 'login.html';
     }
   });
-  const gateModal = document.getElementById('gate-access-modal');
-const closeGateModalBtn = document.getElementById('close-gate-modal');
-
-if (isAdminUser() && getCurrentPageName() === 'admin.html' && gateModal) {
-  const adBtn = nav.querySelector('.profile-avatar-btn');
-  if (adBtn && adBtn.dataset.gateModalBound !== '1') {
-    adBtn.dataset.gateModalBound = '1';
-    adBtn.title = 'Gate Staff Access';
-    adBtn.addEventListener('click', e => {
-      e.preventDefault();
-      e.stopPropagation();
-      gateModal.hidden = false;
-      document.getElementById('gate-email-input')?.focus();
-    }, true);
-  }
-
-  closeGateModalBtn?.addEventListener('click', () => { gateModal.hidden = true; });
-  gateModal.addEventListener('click', e => {
-    if (e.target === gateModal) gateModal.hidden = true;
-  });
 }
-}
-
-
 
 function initAuthPage() {
   const authForm = document.querySelector('form.auth');
@@ -1266,7 +1239,6 @@ function initAuthPage() {
     }
   });
 }
-
 
 function initMatchesPage() {
   const grid = document.getElementById('matches-grid');
@@ -2392,11 +2364,31 @@ function initAdminPage() {
       renderAdmin();
     });
   }
+
+  const gateModal = document.getElementById('gate-access-modal');
+  const closeGateModalBtn = document.getElementById('close-gate-modal');
   const gateForm = document.getElementById('gate-credentials-form');
   const gateEmailInput = document.getElementById('gate-email-input');
   const gatePwInput = document.getElementById('gate-password-input');
   const gateMsg = document.getElementById('gate-creds-msg');
   const genBtn = document.getElementById('gen-gate-pw-btn');
+
+  if (gateModal && closeGateModalBtn) {
+    closeGateModalBtn.addEventListener('click', () => {
+      gateModal.hidden = true;
+      if (window.location.hash === '#gate-access') history.replaceState(null, '', 'admin.html');
+    });
+    gateModal.addEventListener('click', e => {
+      if (e.target === gateModal) {
+        gateModal.hidden = true;
+        if (window.location.hash === '#gate-access') history.replaceState(null, '', 'admin.html');
+      }
+    });
+    if (window.location.hash === '#gate-access') {
+      gateModal.hidden = false;
+      gateEmailInput?.focus();
+    }
+  }
 
   if (gateForm && gateEmailInput && gatePwInput) {
     attachPasswordEyeToggle(gatePwInput);
