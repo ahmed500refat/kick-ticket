@@ -776,7 +776,30 @@ function openUpdateProfileModal(onSaved) {
     closeModal();
     if (typeof onSaved === 'function') onSaved(nextUser);
   };
-}function initAccountPage() {
+}
+function applyMatchAndSeatBindings() {
+  const match = getSelectedMatch();
+  if (match) {
+    document.querySelectorAll('[data-match-title]').forEach(el => {
+      el.innerHTML = renderMatchTitleInline(match.homeTeam, match.awayTeam);
+    });
+    document.querySelectorAll('[data-match-details]').forEach(el => {
+      el.textContent = `${match.tournament} · ${match.dateLabel}`;
+    });
+    document.querySelectorAll('[data-match-venue]').forEach(el => {
+      el.textContent = match.venue;
+    });
+  }
+  const seat = parseSeat(localStorage.getItem('selectedSeat'));
+  const tierName = TIER_CONFIG[seat.section]?.name || `Section ${seat.section}`;
+  document.querySelectorAll('[data-match-seat]').forEach(el => {
+    el.textContent = formatSeatDisplay(seat);
+  });
+  document.querySelectorAll('[data-seat-section]').forEach(el => (el.textContent = tierName));
+  document.querySelectorAll('[data-seat-row]').forEach(el => (el.textContent = seat.row));
+  document.querySelectorAll('[data-seat-number]').forEach(el => (el.textContent = seat.seat));
+}
+function initAccountPage() {
   const box = document.getElementById('account-page');
   if (!box) return;
   const user = getCurrentUser();
