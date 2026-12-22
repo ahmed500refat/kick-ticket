@@ -642,7 +642,7 @@ function openUpdateProfileModal(onSaved) {
             <button type="button" id="kt-up-forgot" style="background:none;border:none;color:#38bdf8;cursor:pointer;padding:0;margin-top:6px;font-size:13px;text-decoration:underline;align-self:flex-start">نسيت كلمة السر؟</button>
           </div>
           <div id="kt-up-gate-note" class="muted" style="font-size:12px;line-height:1.5" hidden>
-            Password changes for Gate accounts are managed by the Admin only. Email cannot be changed.
+            Username is locked to admin. Password changes are managed by the Admin only.
           </div>
           <div id="kt-up-err" style="color:#FCA5A5;font-size:13px;min-height:16px"></div>
           <div class="row" style="justify-content:flex-end;gap:8px;margin-top:4px">
@@ -669,9 +669,16 @@ function openUpdateProfileModal(onSaved) {
   const errBox = modal.querySelector('#kt-up-err');
   const form = modal.querySelector('#kt-up-form');
 
-  nameLabel.textContent = isGate ? 'Staff Name (required)' : 'Full Name';
-  userLabel.textContent = isGate ? 'Admin / Shift Username (required)' : 'Username (optional)';
+  nameLabel.textContent = isGate ? 'Staff Name' : 'Full Name';
+  nameInput.placeholder = isGate ? 'Enter staff name' : 'Your name';
+
+  userLabel.textContent = isGate ? 'Username (admin)' : 'Username (optional)';
   userInput.required = isGate;
+  userInput.readOnly = isGate;
+  userInput.disabled = false;
+  userInput.setAttribute('aria-readonly', isGate ? 'true' : 'false');
+  userInput.style.opacity = isGate ? '0.75' : '1';
+  userInput.style.cursor = isGate ? 'not-allowed' : 'text';
   userInput.placeholder = isGate ? 'admin' : '@username or username';
 
   phoneWrap.hidden = isGate;
@@ -691,8 +698,8 @@ function openUpdateProfileModal(onSaved) {
     window.location.href = 'login.html?forgot=1';
   };
 
-  nameInput.value = user.name || '';
-  userInput.value = user.username || '';
+  nameInput.value = isGate && user.name === 'gate' ? '' : (user.name || '');
+  userInput.value = isGate ? 'admin' : (user.username || '');
   phoneInput.value = user.phone || '';
   emailInput.value = user.email || '';
   errBox.textContent = '';
@@ -708,17 +715,12 @@ function openUpdateProfileModal(onSaved) {
     e.preventDefault();
     errBox.textContent = '';
     const updatedName = nameInput.value.trim();
-    const updatedUsername = userInput.value.trim().replace(/^@+/, '');
+    const updatedUsername = isGate ? 'admin' : userInput.value.trim().replace(/^@+/, '');
     const updatedPhone = phoneInput.value.trim();
 
     if (!updatedName) {
       errBox.textContent = 'Please enter your name.';
       nameInput.focus();
-      return;
-    }
-    if (isGate && !updatedUsername) {
-      errBox.textContent = 'Username is required for Gate accounts.';
-      userInput.focus();
       return;
     }
 
@@ -785,7 +787,8 @@ function initAccountPage() {
   const isAdmin = isAdminUser(user);
   const isGate = !isAdmin && isGateStaffUser(user);
   const role = isAdmin ? 'Admin' : isGate ? 'Gate Staff' : 'Fan';
-  const username = user.username ? '@' + String(user.username).replace(/^@/, '') : '';
+  const rawUsername = isGate ? (user.username || 'admin') : (user.username || '');
+  const username = rawUsername ? '@' + String(rawUsername).replace(/^@/, '') : '';
   let ticketsCount = 0;
   try { ticketsCount = (getTickets() || []).length; } catch (_) {}
 
@@ -809,7 +812,7 @@ function initAccountPage() {
 
     <div class="kt-account-grid">
       <div class="kt-account-item"><span>👤 ${isGate ? 'Staff name' : 'Full name'}</span><b>${esc(user.name || '—')}</b></div>
-      <div class="kt-account-item"><span>🔖 ${isGate ? 'Shift / Admin username' : 'Username'}</span><b>${esc(username || '—')}</b></div>
+      <div class="kt-account-item"><span>🔖 Username</span><b>${esc(username || '—')}</b></div>
       ${isGate ? '' : `<div class="kt-account-item"><span>📧 Email</span><b>${esc(user.email || '—')}</b></div>`}
       ${isGate ? '' : `<div class="kt-account-item"><span>📱 Phone</span><b>${esc(user.phone || '—')}</b></div>`}
       <div class="kt-account-item"><span>🛡️ Account type</span><b>${esc(role)}</b></div>
@@ -832,6 +835,7 @@ function initAccountPage() {
   });
   box.querySelector('#account-logout').addEventListener('click', performLogout);
 }
+
 
 function updateNavbarAuth() {
   const nav = document.querySelector('.nav');
