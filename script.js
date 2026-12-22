@@ -916,74 +916,8 @@ function updateNavbarAuth() {
   });
 }
 
-/* ===== Account page ===== */
-function initAccountPage() {
-  const box = document.getElementById('account-page');
-  if (!box) return;
-  const user = getCurrentUser();
-  if (!user) return;
 
-  const role = isAdminUser(user) ? 'Admin' : isGateStaffUser(user) ? 'Gate Staff' : 'Fan';
-  const username = user.username ? '@' + String(user.username).replace(/^@/, '') : '';
-  let ticketsCount = 0;
-  try { ticketsCount = (getTickets() || []).length; } catch (_) {}
 
-  if (!document.getElementById('kt-back-home')) {
-    const back = document.createElement('div');
-    back.className = 'kt-back-row';
-    back.innerHTML = `<a id="kt-back-home" class="kt-back-link" href="index.html" aria-label="${esc(L('Back to home', 'الرجوع للرئيسية'))}">
-      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      <span>${esc(L('Home', 'الرئيسية'))}</span></a>`;
-    box.parentElement.insertBefore(back, box);
-  }
-
-  box.innerHTML = `
-    <div class="kt-account-head">
-      <span class="kt-account-avatar">${esc(getUserInitials(user))}</span>
-      <div class="kt-account-names">
-        <h1>${esc(user.name || user.email || 'My Account')}</h1>
-        ${username ? `<span class="muted">${esc(username)}</span>` : ''}
-      </div>
-    </div>
-
-    <div class="kt-account-grid">
-      <div class="kt-account-item"><span>👤 Full name</span><b>${esc(user.name || '—')}</b></div>
-      <div class="kt-account-item"><span>🔖 Username</span><b>${esc(username || '—')}</b></div>
-      <div class="kt-account-item"><span>📧 Email</span><b>${esc(user.email || '—')}</b></div>
-      <div class="kt-account-item"><span>📱 Phone</span><b>${esc(user.phone || '—')}</b></div>
-      <div class="kt-account-item"><span>🛡️ Account type</span><b>${esc(role)}</b></div>
-      ${role === 'Fan' ? `<div class="kt-account-item"><span>🎟️ My tickets</span><b>${ticketsCount}</b></div>` : ''}
-    </div>
-
-    <div class="kt-account-actions">
-      <button class="btn" type="button" id="account-update">✏️ Update Profile</button>
-      <button class="btn alt kt-logout-btn" type="button" id="account-logout">🚪 Logout</button>
-    </div>
-  `;
-
-  box.querySelector('#account-update').addEventListener('click', () => {
-    openUpdateProfileModal(() => {
-      updateNavbarAuth();
-      initAccountPage();
-    });
-  });
-  box.querySelector('#account-logout').addEventListener('click', performLogout);
-}
-
-function applyMatchAndSeatBindings() {
-  const match = getSelectedMatch();
-  if (match) {
-    document.querySelectorAll('[data-match-title]').forEach(el => { el.innerHTML = renderMatchTitleInline(match.homeTeam, match.awayTeam); });
-    document.querySelectorAll('[data-match-details]').forEach(el => { el.textContent = `${match.tournament} · ${match.dateLabel}`; });
-    document.querySelectorAll('[data-match-venue]').forEach(el => { el.textContent = match.venue; });
-  }
-  const seat = parseSeat(localStorage.getItem('selectedSeat'));
-  const tierName = TIER_CONFIG[seat.section]?.name || `Section ${seat.section}`;
-  document.querySelectorAll('[data-match-seat]').forEach(el => { el.textContent = formatSeatDisplay(seat); });
-  document.querySelectorAll('[data-seat-section]').forEach(el => (el.textContent = tierName));
-  document.querySelectorAll('[data-seat-row]').forEach(el => (el.textContent = seat.row));
-  document.querySelectorAll('[data-seat-number]').forEach(el => (el.textContent = seat.seat));
-}
 function initAuthPage() {
   const authForm = document.querySelector('form.auth');
   if (!authForm) return;
