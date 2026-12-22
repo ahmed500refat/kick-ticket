@@ -862,7 +862,6 @@ function applyMatchAndSeatBindings() {
   document.querySelectorAll('[data-seat-row]').forEach(el => (el.textContent = seat.row));
   document.querySelectorAll('[data-seat-number]').forEach(el => (el.textContent = seat.seat));
 }
-
 function initAuthPage() {
   const authForm = document.querySelector('form.auth');
   if (!authForm) return;
@@ -1116,11 +1115,16 @@ function initAuthPage() {
       if (res.token) {
         localStorage.setItem('authToken', res.token);
       }
-      localStorage.setItem('currentUser', JSON.stringify({
-        ...(res.user || { name, username: username || null, email, phone }),
+      const mergedUser = {
+        ...(res.user || {}),
+        name: res.user?.name || name,
+        username: res.user?.username ?? (mode === 'register' ? (username || null) : null),
+        email: res.user?.email || email,
+        phone: res.user?.phone ?? phone,
         isAdmin: false,
         isGateStaff: false
-      }));
+      };
+      localStorage.setItem('currentUser', JSON.stringify(mergedUser));
       const back = localStorage.getItem('returnTo');
       localStorage.removeItem('returnTo');
       window.location.href = (back && back !== 'admin.html' && back !== 'gate.html') ? back : 'index.html';
@@ -1129,6 +1133,7 @@ function initAuthPage() {
     }
   });
 }
+
 
 function initMatchesPage() {
   const grid = document.getElementById('matches-grid');
