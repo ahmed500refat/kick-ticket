@@ -776,8 +776,7 @@ function openUpdateProfileModal(onSaved) {
     closeModal();
     if (typeof onSaved === 'function') onSaved(nextUser);
   };
-}
-function initAccountPage() {
+}function initAccountPage() {
   const box = document.getElementById('account-page');
   if (!box) return;
   const user = getCurrentUser();
