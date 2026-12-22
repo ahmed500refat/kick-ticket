@@ -13,8 +13,6 @@ const TIER_CONFIG = {
 
 const ADMIN_EMAILS = ['admin@kickticket.local'];
 const GATE_STAFF_EMAILS = ['gate@kickticket.local', 'staff@kickticket.local'];
-const GATE_ADMIN_PASS = 'Admin123';
-const GATE_STAFF_PASS = 'Gate123';
 
 const TEAM_CODES = {
   'al ahly':                'AHLY',
@@ -607,6 +605,7 @@ function openUpdateProfileModal(onSaved) {
 
   const isAdmin = isAdminUser(user);
   const isGate = !isAdmin && isGateStaffUser(user);
+  if (isGate) return;
 
   let modal = document.getElementById('kt-update-profile-modal');
   if (!modal) {
@@ -622,28 +621,29 @@ function openUpdateProfileModal(onSaved) {
         </div>
         <form id="kt-up-form" style="display:flex;flex-direction:column;gap:12px">
           <div class="kt-field">
-            <label for="kt-up-name" id="kt-up-name-label">Full Name</label>
+            <label for="kt-up-name">Full Name</label>
             <input type="text" id="kt-up-name" required placeholder="Your name" />
           </div>
           <div class="kt-field">
-            <label for="kt-up-username" id="kt-up-username-label">Username</label>
+            <label for="kt-up-username">Username (optional)</label>
             <input type="text" id="kt-up-username" placeholder="@username or username" />
           </div>
           <div class="kt-field" id="kt-up-phone-wrap">
             <label for="kt-up-phone">Phone Number</label>
             <input type="tel" id="kt-up-phone" placeholder="01xxxxxxxxx" />
           </div>
-          <div class="kt-field" id="kt-up-email-wrap">
+          <div class="kt-field">
             <label for="kt-up-email">Email (Gmail)</label>
-            <input type="email" id="kt-up-email" readonly style="opacity:0.75;cursor:not-allowed" />
+            <input type="email" id="kt-up-email" required />
           </div>
-          <div class="kt-field" id="kt-up-pw-wrap">
+          <div class="kt-field">
+            <label for="kt-up-new-pw">New Password (optional)</label>
+            <input type="password" id="kt-up-new-pw" autocomplete="new-password" placeholder="Leave blank to keep current password" />
+          </div>
+          <div class="kt-field">
             <label for="kt-up-current-pw">Current Password (required to save)</label>
-            <input type="password" id="kt-up-current-pw" autocomplete="current-password" placeholder="Enter your password" />
+            <input type="password" id="kt-up-current-pw" required autocomplete="current-password" placeholder="Enter your password" />
             <button type="button" id="kt-up-forgot" style="background:none;border:none;color:#38bdf8;cursor:pointer;padding:0;margin-top:6px;font-size:13px;text-decoration:underline;align-self:flex-start">نسيت كلمة السر؟</button>
-          </div>
-          <div id="kt-up-gate-note" class="muted" style="font-size:12px;line-height:1.5" hidden>
-            Username is locked to admin. Password changes are managed by the Admin only.
           </div>
           <div id="kt-up-err" style="color:#FCA5A5;font-size:13px;min-height:16px"></div>
           <div class="row" style="justify-content:flex-end;gap:8px;margin-top:4px">
@@ -657,52 +657,27 @@ function openUpdateProfileModal(onSaved) {
   }
 
   const nameInput = modal.querySelector('#kt-up-name');
-  const nameLabel = modal.querySelector('#kt-up-name-label');
   const userInput = modal.querySelector('#kt-up-username');
-  const userLabel = modal.querySelector('#kt-up-username-label');
-  const phoneWrap = modal.querySelector('#kt-up-phone-wrap');
   const phoneInput = modal.querySelector('#kt-up-phone');
-  const emailWrap = modal.querySelector('#kt-up-email-wrap');
   const emailInput = modal.querySelector('#kt-up-email');
-  const pwWrap = modal.querySelector('#kt-up-pw-wrap');
+  const newPwInput = modal.querySelector('#kt-up-new-pw');
   const currentPwInput = modal.querySelector('#kt-up-current-pw');
-  const gateNote = modal.querySelector('#kt-up-gate-note');
   const errBox = modal.querySelector('#kt-up-err');
   const form = modal.querySelector('#kt-up-form');
 
-  nameLabel.textContent = isGate ? 'Staff Name' : 'Full Name';
-  nameInput.placeholder = isGate ? 'Enter staff name' : 'Your name';
+  attachPasswordEyeToggle(newPwInput);
+  attachPasswordEyeToggle(currentPwInput);
 
-  userLabel.textContent = isGate ? 'Username (admin)' : 'Username (optional)';
-  userInput.required = isGate;
-  userInput.readOnly = isGate;
-  userInput.disabled = false;
-  userInput.setAttribute('aria-readonly', isGate ? 'true' : 'false');
-  userInput.style.opacity = isGate ? '0.75' : '1';
-  userInput.style.cursor = isGate ? 'not-allowed' : 'text';
-  userInput.placeholder = isGate ? 'admin' : '@username or username';
+  emailInput.readOnly = !isAdmin;
+  emailInput.style.opacity = isAdmin ? '1' : '0.75';
+  emailInput.style.cursor = isAdmin ? 'text' : 'not-allowed';
 
-  phoneWrap.hidden = isGate;
-  emailWrap.hidden = isGate;
-  pwWrap.hidden = isGate;
-  gateNote.hidden = !isGate;
-
-  currentPwInput.required = !isGate;
-  currentPwInput.value = '';
-  if (!isGate && typeof attachPasswordEyeToggle === 'function' && !currentPwInput.dataset.eye) {
-    currentPwInput.dataset.eye = '1';
-    try { attachPasswordEyeToggle(currentPwInput); } catch (_) {}
-  }
-
-  modal.querySelector('#kt-up-forgot').onclick = () => {
-    localStorage.setItem('returnTo', getCurrentPageName() || 'index.html');
-    window.location.href = 'login.html?forgot=1';
-  };
-
-  nameInput.value = isGate && user.name === 'gate' ? '' : (user.name || '');
-  userInput.value = isGate ? 'admin' : (user.username || '');
+  nameInput.value = user.name || '';
+  userInput.value = user.username || '';
   phoneInput.value = user.phone || '';
   emailInput.value = user.email || '';
+  newPwInput.value = '';
+  currentPwInput.value = '';
   errBox.textContent = '';
   modal.hidden = false;
   nameInput.focus();
@@ -711,71 +686,63 @@ function openUpdateProfileModal(onSaved) {
   modal.querySelector('#kt-up-close').onclick = closeModal;
   modal.querySelector('#kt-up-cancel').onclick = closeModal;
   modal.onclick = e => { if (e.target === modal) closeModal(); };
+  modal.querySelector('#kt-up-forgot').onclick = () => {
+    localStorage.setItem('returnTo', getCurrentPageName() || 'index.html');
+    window.location.href = 'login.html?forgot=1';
+  };
 
   form.onsubmit = async e => {
     e.preventDefault();
     errBox.textContent = '';
     const updatedName = nameInput.value.trim();
-    const updatedUsername = isGate ? 'admin' : userInput.value.trim().replace(/^@+/, '');
+    const updatedUsername = userInput.value.trim().replace(/^@+/, '');
     const updatedPhone = phoneInput.value.trim();
+    const updatedEmail = emailInput.value.trim().toLowerCase();
+    const newPassword = newPwInput.value.trim();
+    const currentPassword = currentPwInput.value;
 
-    if (!updatedName) {
-      errBox.textContent = 'Please enter your name.';
-      nameInput.focus();
+    if (!updatedName || !updatedEmail || !currentPassword) {
+      errBox.textContent = 'اكتب الاسم والإيميل وكلمة السر الحالية.';
+      return;
+    }
+    if (newPassword && newPassword.length < 6) {
+      errBox.textContent = 'كلمة السر الجديدة يجب ألا تقل عن 6 أحرف.';
       return;
     }
 
-    const nextUser = {
-      ...user,
-      name: updatedName,
-      username: updatedUsername,
-      phone: isGate ? user.phone : updatedPhone,
-      email: user.email
-    };
+    const saveBtn = modal.querySelector('#kt-up-save');
+    saveBtn.disabled = true;
+    try {
+      const payload = {
+        email: updatedEmail,
+        name: updatedName,
+        username: updatedUsername || null,
+        phone: updatedPhone || null,
+        current_password: currentPassword
+      };
+      if (newPassword) payload.password = newPassword;
 
-    if (!isAdmin && !isGate) {
-      const currentPassword = currentPwInput.value;
-      if (!currentPassword) {
-        errBox.textContent = 'اكتب كلمة السر الحالية علشان تحفظ التعديلات.';
-        currentPwInput.focus();
+      const res = await apiRequest('/profile', { method: 'PUT', body: JSON.stringify(payload) });
+      const nextUser = { ...user, ...(res?.user || {}), email: res?.user?.email || updatedEmail };
+      localStorage.setItem('currentUser', JSON.stringify(nextUser));
+      closeModal();
+      if (res?.relogin_required) {
+        alert('تم التحديث في قاعدة البيانات. سجّل دخول مرة أخرى بالبيانات الجديدة.');
+        performLogout();
         return;
       }
-      const saveBtn = modal.querySelector('#kt-up-save');
-      saveBtn.disabled = true;
-      try {
-        const res = await apiRequest('/profile', {
-          method: 'PUT',
-          body: JSON.stringify({
-            email: user.email,
-            name: updatedName,
-            username: updatedUsername,
-            phone: updatedPhone,
-            current_password: currentPassword
-          })
-        });
-        if (res?.user) {
-          Object.assign(nextUser, res.user, { email: user.email });
-        }
-      } catch (err) {
-        saveBtn.disabled = false;
-        if (err.status === 403) {
-          errBox.textContent = 'كلمة السر غير صحيحة. جرّب تاني أو اضغط "نسيت كلمة السر؟".';
-          currentPwInput.select();
-        } else if (err.status === 401) {
-          errBox.textContent = 'انتهت الجلسة. سجّل دخول تاني.';
-        } else if (err.status === 400) {
-          errBox.textContent = 'اكتب كلمة السر الحالية علشان تحفظ التعديلات.';
-        } else {
-          errBox.textContent = 'حصلت مشكلة ومتحفظش التعديل. جرّب تاني.';
-        }
-        return;
-      }
+      if (typeof onSaved === 'function') onSaved(nextUser);
+    } catch (err) {
       saveBtn.disabled = false;
+      if (err.status === 403) {
+        errBox.textContent = 'كلمة السر غير صحيحة. جرّب تاني أو اضغط "نسيت كلمة السر؟".';
+        currentPwInput.select();
+      } else if (err.status === 401) {
+        errBox.textContent = 'انتهت الجلسة. سجّل دخول تاني.';
+      } else {
+        errBox.textContent = err.message || 'تعذر حفظ التعديلات على السيرفر.';
+      }
     }
-
-    localStorage.setItem('currentUser', JSON.stringify(nextUser));
-    closeModal();
-    if (typeof onSaved === 'function') onSaved(nextUser);
   };
 }
 
@@ -868,18 +835,12 @@ function initAccountPage() {
       </div>
       <p class="muted" style="font-size:13px;margin-top:10px">${esc(L('Profile changes are managed by the Admin only. Gate cannot edit anything.', 'التعديل من خلال الأدمن فقط، والـ Gate لا يقدر يعدّل في أي حاجة.'))}</p>
     `
-    : isAdmin
-      ? `
-        <div class="kt-account-actions">
-          <button class="btn alt kt-logout-btn" type="button" id="account-logout">🚪 Logout</button>
-        </div>
-      `
-      : `
-        <div class="kt-account-actions">
-          <button class="btn" type="button" id="account-update">✏️ Update Profile</button>
-          <button class="btn alt kt-logout-btn" type="button" id="account-logout">🚪 Logout</button>
-        </div>
-      `;
+    : `
+      <div class="kt-account-actions">
+        <button class="btn" type="button" id="account-update">✏️ Update Profile</button>
+        <button class="btn alt kt-logout-btn" type="button" id="account-logout">🚪 Logout</button>
+      </div>
+    `;
 
   box.innerHTML = `
     <div class="kt-account-head">
@@ -1172,7 +1133,7 @@ function initAuthPage() {
     event.preventDefault();
     errEl.textContent = '';
     const mode = document.querySelector('.tabs button[aria-selected="true"]')?.dataset.tab || 'login';
-    const email = document.getElementById('em')?.value?.trim() || '';
+    const email = document.getElementById('em')?.value?.trim().toLowerCase() || '';
     const password = document.getElementById('pw')?.value || '';
     const name = document.getElementById('fn')?.value?.trim() || email.split('@')[0] || 'Fan';
     const username = document.getElementById('un')?.value?.trim().replace(/^@+/, '') || '';
@@ -1180,32 +1141,6 @@ function initAuthPage() {
 
     if (!email || !password) {
       errEl.textContent = 'أدخل البريد الإلكتروني وكلمة المرور';
-      return;
-    }
-
-    const emailLower = email.toLowerCase();
-    const looksLikeAdminEmail = ADMIN_EMAILS.map(x => x.toLowerCase()).includes(emailLower);
-    const looksLikeGateEmail = GATE_STAFF_EMAILS.map(x => x.toLowerCase()).includes(emailLower);
-
-    if (mode === 'login' && (looksLikeAdminEmail || looksLikeGateEmail)) {
-      const expectedPass = looksLikeAdminEmail ? GATE_ADMIN_PASS : GATE_STAFF_PASS;
-      if (password !== expectedPass) {
-        errEl.textContent = 'بيانات الدخول غير صحيحة';
-        return;
-      }
-      localStorage.setItem('currentUser', JSON.stringify({
-        name: name || (looksLikeAdminEmail ? 'Admin' : 'Gate Staff'),
-        email, phone, isAdmin: looksLikeAdminEmail, isGateStaff: looksLikeGateEmail
-      }));
-      localStorage.removeItem('returnTo');
-      if (looksLikeAdminEmail) {
-        localStorage.removeItem('gateSession');
-        sessionStorage.setItem('adminAuthorized', 'true');
-        window.location.href = 'admin.html';
-      } else {
-        localStorage.setItem('gateSession', 'true');
-        window.location.href = 'gate.html';
-      }
       return;
     }
 
@@ -1217,23 +1152,35 @@ function initAuthPage() {
         method: 'POST',
         body: JSON.stringify(payload)
       });
-      localStorage.removeItem('gateSession');
-      if (res.token) {
-        localStorage.setItem('authToken', res.token);
-      }
+
+      if (res.token) localStorage.setItem('authToken', res.token);
+      const role = String(res.user?.role || 'fan').toLowerCase();
       const mergedUser = {
         ...(res.user || {}),
         name: res.user?.name || name,
         username: res.user?.username ?? (mode === 'register' ? (username || null) : null),
         email: res.user?.email || email,
         phone: res.user?.phone ?? phone,
-        isAdmin: false,
-        isGateStaff: false
+        role,
+        isAdmin: role === 'admin',
+        isGateStaff: role === 'gate' || role === 'staff'
       };
       localStorage.setItem('currentUser', JSON.stringify(mergedUser));
-      const back = localStorage.getItem('returnTo');
       localStorage.removeItem('returnTo');
-      window.location.href = (back && back !== 'admin.html' && back !== 'gate.html') ? back : 'index.html';
+
+      if (role === 'admin') {
+        localStorage.removeItem('gateSession');
+        sessionStorage.setItem('adminToken', res.token || '');
+        sessionStorage.setItem('adminAuthorized', 'true');
+        window.location.href = 'admin.html';
+      } else if (role === 'gate' || role === 'staff') {
+        localStorage.setItem('gateSession', 'true');
+        window.location.href = 'gate.html';
+      } else {
+        localStorage.removeItem('gateSession');
+        const back = localStorage.getItem('returnTo');
+        window.location.href = (back && back !== 'admin.html' && back !== 'gate.html') ? back : 'index.html';
+      }
     } catch (err) {
       errEl.textContent = err.message || 'تعذر إتمام العملية';
     }
@@ -2394,9 +2341,8 @@ function initAdminPage() {
     attachPasswordEyeToggle(gatePwInput);
 
     const savedGateEmail = localStorage.getItem('gateStaffEmail') || GATE_STAFF_EMAILS[0] || 'gate@kickticket.local';
-    const savedGatePass = localStorage.getItem('gateStaffPass') || GATE_STAFF_PASS;
     gateEmailInput.value = savedGateEmail;
-    gatePwInput.value = savedGatePass;
+    gatePwInput.value = '';
 
     if (genBtn) {
       genBtn.addEventListener('click', () => {
@@ -2422,26 +2368,22 @@ function initAdminPage() {
         return;
       }
 
-      if (SERVER_ONLINE) {
-        try {
-          await apiRequest('/admin/gate-credentials', {
-            method: 'PUT',
-            body: JSON.stringify({ email: newEmail, password: newPass })
-          });
-        } catch (err) {
-          if (gateMsg) {
-            gateMsg.style.color = '#FCA5A5';
-            gateMsg.textContent = err.message || L('Could not save on server.', 'تعذر الحفظ على السيرفر.');
-          }
-          return;
+      try {
+        await apiRequest('/admin/gate-credentials', {
+          method: 'PUT',
+          body: JSON.stringify({ email: newEmail, password: newPass })
+        });
+        localStorage.setItem('gateStaffEmail', newEmail);
+        gatePwInput.value = '';
+        if (gateMsg) {
+          gateMsg.style.color = '#4ade80';
+          gateMsg.textContent = L('Gate credentials updated successfully.', 'تم تحديث بيانات دخول الـ Gate بنجاح.');
         }
-      }
-
-      localStorage.setItem('gateStaffEmail', newEmail);
-      localStorage.setItem('gateStaffPass', newPass);
-      if (gateMsg) {
-        gateMsg.style.color = '#4ade80';
-        gateMsg.textContent = L('Gate credentials updated successfully.', 'تم تحديث بيانات دخول الـ Gate بنجاح.');
+      } catch (err) {
+        if (gateMsg) {
+          gateMsg.style.color = '#FCA5A5';
+          gateMsg.textContent = err.message || L('Could not save on server.', 'تعذر الحفظ على السيرفر.');
+        }
       }
     });
   }

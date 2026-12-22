@@ -81,6 +81,42 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def ensure_seed_admin():
+    admin_email = os.environ.get("ADMIN_EMAIL", "").strip().lower()
+    admin_password = os.environ.get("ADMIN_PASSWORD", "").strip()
+    if not admin_email or not admin_password:
+        return
+    conn = None
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor(dictionary=True)
+        cur.execute("SELECT id FROM users WHERE role = 'admin' OR LOWER(email) = %s LIMIT 1", (admin_email,))
+        if cur.fetchone():
+            cur.close()
+            return
+        pw_hash = hash_password(admin_password)
+        if has_username_column(cur):
+            cur.execute(
+                "INSERT INTO users (name, username, email, phone, password_hash, role) VALUES ('Admin', 'admin', %s, NULL, %s, 'admin')",
+                (admin_email, pw_hash),
+            )
+        else:
+            cur.execute(
+                "INSERT INTO users (name, email, phone, password_hash, role) VALUES ('Admin', %s, NULL, %s, 'admin')",
+                (admin_email, pw_hash),
+            )
+        conn.commit()
+        cur.close()
+        print(f"[SEED ADMIN] Created admin account for {admin_email}", flush=True)
+    except Exception as exc:
+        if conn:
+            conn.rollback()
+        print(f"[SEED ADMIN ERR] {exc}", flush=True)
+    finally:
+        if conn:
+            conn.close()
+
+
 def _post_json(url: str, payload: dict, headers: dict) -> tuple[bool, str]:
     req = urllib.request.Request(
         url,
@@ -729,6 +765,7 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             u_row = cur.fetchone()
             if u_row:
                 cur.execute("UPDATE users SET password_hash = %s WHERE id = %s", (hash_password(new_password), u_row[0]))
+                cur.execute("DELETE FROM sessions WHERE user_id = %s", (u_row[0],))
             cur.execute("DELETE FROM otp_codes WHERE email = %s", (email,))
             conn.commit()
             cur.close()
@@ -772,6 +809,19 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 self._send_json(403, {"ok": False, "error": "Current password is incorrect", "message": "Current password is incorrect"})
                 return
 
+            new_email = (data.get("email") or user["email"]).strip().lower()
+            email_changed = new_email != (user["email"] or "").strip().lower()
+            if email_changed:
+                if "@" not in new_email:
+                    cur.close()
+                    self._send_json(400, {"ok": False, "error": "Valid email is required"})
+                    return
+                cur.execute("SELECT id FROM users WHERE LOWER(email) = %s AND id != %s LIMIT 1", (new_email, user["id"]))
+                if cur.fetchone():
+                    cur.close()
+                    self._send_json(409, {"ok": False, "error": "Email already in use"})
+                    return
+
             has_un = has_username_column(cur)
             new_name = (data.get("name") or user["name"]).strip()
             new_username = user.get("username")
@@ -785,22 +835,52 @@ class KickTicketHandler(BaseHTTPRequestHandler):
 
             if has_un:
                 if new_password:
-                    cur.execute("UPDATE users SET name = %s, username = %s, phone = %s, password_hash = %s WHERE id = %s", (new_name, new_username, new_phone, hash_password(new_password), user["id"]))
+                    cur.execute(
+                        "UPDATE users SET name = %s, username = %s, email = %s, phone = %s, password_hash = %s WHERE id = %s",
+                        (new_name, new_username, new_email, new_phone, hash_password(new_password), user["id"]),
+                    )
                 else:
-                    cur.execute("UPDATE users SET name = %s, username = %s, phone = %s WHERE id = %s", (new_name, new_username, new_phone, user["id"]))
+                    cur.execute(
+                        "UPDATE users SET name = %s, username = %s, email = %s, phone = %s WHERE id = %s",
+                        (new_name, new_username, new_email, new_phone, user["id"]),
+                    )
             else:
                 if new_password:
-                    cur.execute("UPDATE users SET name = %s, phone = %s, password_hash = %s WHERE id = %s", (new_name, new_phone, hash_password(new_password), user["id"]))
+                    cur.execute(
+                        "UPDATE users SET name = %s, email = %s, phone = %s, password_hash = %s WHERE id = %s",
+                        (new_name, new_email, new_phone, hash_password(new_password), user["id"]),
+                    )
                 else:
-                    cur.execute("UPDATE users SET name = %s, phone = %s WHERE id = %s", (new_name, new_phone, user["id"]))
+                    cur.execute(
+                        "UPDATE users SET name = %s, email = %s, phone = %s WHERE id = %s",
+                        (new_name, new_email, new_phone, user["id"]),
+                    )
+
+            if email_changed or new_password:
+                cur.execute("DELETE FROM sessions WHERE user_id = %s", (user["id"],))
+
             conn.commit()
             cur.close()
-            self._send_json(200, {"ok": True, "user": {"id": user["id"], "name": new_name, "username": new_username if has_un else None, "email": user["email"], "phone": new_phone, "role": user["role"]}})
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "relogin_required": bool(email_changed or new_password),
+                    "user": {
+                        "id": user["id"],
+                        "name": new_name,
+                        "username": new_username if has_un else None,
+                        "email": new_email,
+                        "phone": new_phone,
+                        "role": user["role"],
+                    },
+                },
+            )
         except MySQLError as exc:
             if conn:
                 conn.rollback()
             if getattr(exc, "errno", None) == 1062:
-                self._send_json(409, {"ok": False, "error": "Username already taken"})
+                self._send_json(409, {"ok": False, "error": "Username or email already taken"})
                 return
             tb = traceback.format_exc()
             print(f"[PROFILE TRACEBACK]\n{tb}", flush=True)
@@ -1173,6 +1253,7 @@ class KickTicketHandler(BaseHTTPRequestHandler):
 
 
 def main():
+    ensure_seed_admin()
     port = int(os.environ.get("PORT", "8080"))
     server = ThreadingHTTPServer(("0.0.0.0", port), KickTicketHandler)
     print(f"Kick Ticket server running on http://0.0.0.0:{port}", flush=True)
