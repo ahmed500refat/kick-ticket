@@ -862,20 +862,7 @@ function initAccountPage() {
     });
   }
   box.querySelector('#account-logout').addEventListener('click', performLogout);
-  if (isGate) {
-  const allowedLabels = ['full name', 'email', 'account type', 'الاسم بالكامل', 'البريد الإلكتروني', 'نوع الحساب'];
-  box.querySelectorAll('.kt-account-item').forEach(item => {
-    const label = (item.querySelector('span')?.textContent || '').trim().toLowerCase();
-    if (!allowedLabels.some(k => label.includes(k))) {
-      item.remove();
-    }
-  });
-  box.querySelectorAll('#account-update, [data-account-update]').forEach(btn => btn.remove());
-  const heading = box.querySelector('.kt-account-names h1');
-  if (heading) heading.textContent = 'Gate';
-  const sub = box.querySelector('.kt-account-names .muted');
-  if (sub) sub.remove();
-}
+  
 }
 
 
