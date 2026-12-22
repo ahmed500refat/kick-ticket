@@ -2829,4 +2829,3 @@ function injectNavTools() {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go);
   else go();
 })();
-```[cite: 1, 2]
