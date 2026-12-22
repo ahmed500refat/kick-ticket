@@ -1402,6 +1402,18 @@ function initSeatsPage() {
   clearInterval(window.__ktSeatPoll);
   window.__ktSeatPoll = setInterval(refreshSeats, 5000);
 
+  // Hold on the server as soon as the selection changes (requests run one at a time)
+  let holdQueue = Promise.resolve();
+  const syncHold = () => {
+    holdQueue = holdQueue
+      .then(() => holdSeats(match.id, [...picked.values()]))
+      .catch(async e => {
+        if (!e.status) return;
+        alert(e.message);
+        await refreshSeats();
+      });
+  };
+
   const getTierInfo = tierKey => {
     const base = TIER_CONFIG[tierKey];
     const srv = match?.tiers?.[tierKey];
@@ -1511,6 +1523,7 @@ function initSeatsPage() {
           btn.addEventListener('click', () => {
             picked.delete(normSeatKey(btn.dataset.remove));
             renderSeatsForRow();
+            syncHold();
           });
         });
       }
@@ -1576,6 +1589,7 @@ function initSeatsPage() {
           seat.setAttribute('aria-pressed', 'true');
         }
         renderSelection();
+        syncHold();
       });
     });
     renderSelection();
@@ -1605,6 +1619,7 @@ function initSeatsPage() {
     continueBtn.onclick = async () => {
       if (!picked.size) return;
       continueBtn.disabled = true;
+      await holdQueue;
       try {
         await holdSeats(match.id, [...picked.values()]);
       } catch (e) {

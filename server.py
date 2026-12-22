@@ -1021,7 +1021,7 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             data = self._read_json_body()
             match_id = str(data.get("matchId") or "").strip()
             seats = {(str(s["section"]).strip()[:10], int(s["row_no"]), int(s["seat_no"])) for s in data["seats"]}
-            if not match_id or not 1 <= len(seats) <= 6:
+            if not match_id or not 0 <= len(seats) <= 6:
                 raise ValueError()
         except Exception:
             self._send_json(400, {"ok": False, "error": "Invalid request"})
@@ -1038,6 +1038,10 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             for r in cur.fetchall():
                 if (r["section"], r["row_no"], r["seat_no"]) not in seats:
                     cur.execute("DELETE FROM seat_reservations WHERE match_id = %s AND section = %s AND row_no = %s AND seat_no = %s AND status = 'held'", (match_id, r["section"], r["row_no"], r["seat_no"]))
+            if not seats:
+                conn.commit()
+                self._send_json(200, {"ok": True, "secondsLeft": 0})
+                return
             claim_seats(cur, user["id"], match_id, seats)
             marks = " OR ".join(["(section = %s AND row_no = %s AND seat_no = %s)"] * len(seats))
             cur.execute(f"SELECT TIMESTAMPDIFF(SECOND, NOW(), MIN(held_until)) AS left_s FROM seat_reservations WHERE match_id = %s AND ({marks})", (match_id, *[v for s in seats for v in s]))
