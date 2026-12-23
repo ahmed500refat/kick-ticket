@@ -386,6 +386,19 @@ def phone_taken(cur, phone: str, own_id=0) -> bool:
     return bool(cur.fetchall())
 
 
+ADMIN_OTP_EMAIL = os.environ.get("ADMIN_OTP_EMAIL", "kickticket25@gmail.com")
+
+
+def ensure_unlock_tables(cur):
+    cur.execute("CREATE TABLE IF NOT EXISTS otp_codes (email VARCHAR(190) PRIMARY KEY, code_hash VARCHAR(64) NOT NULL, expires_at DATETIME NOT NULL)")
+    cur.execute("CREATE TABLE IF NOT EXISTS otp_attempts (email VARCHAR(190) PRIMARY KEY, failed INT NOT NULL)")
+    cur.execute("CREATE TABLE IF NOT EXISTS gate_unlocks (token_hash VARCHAR(64) PRIMARY KEY, expires_at DATETIME NOT NULL)")
+
+
+def session_hash(header) -> str:
+    return hash_token((header or "").split()[-1] if header else "")
+
+
 def section_price_multiplier(section: str) -> float:
     s = (section or "").strip().lower()
     if "first" in s or "1" in s or "أولى" in s or "اولى" in s:
@@ -501,6 +514,9 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/admin/matches":
             self._handle_admin_match("POST")
+            return
+        if path in ("/api/admin/gate-unlock/request", "/api/admin/gate-unlock/verify"):
+            self._handle_gate_unlock(path.rsplit("/", 1)[1])
             return
         if path == "/api/holds":
             self._handle_hold_seats()
@@ -627,8 +643,14 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 pass
             cur.execute("SELECT id, base_price FROM matches")
             base_prices = {str(r["id"]): int(r["base_price"]) for r in cur.fetchall()}
+            my_counts = {}
+            me = get_auth_user(cur, self.headers.get("Authorization"))
+            if me:
+                cur.execute("SELECT match_id, COUNT(*) AS n FROM tickets WHERE user_id = %s AND status != 'Cancelled' GROUP BY match_id", (me["id"],))
+                my_counts = {str(r["match_id"]): int(r["n"]) for r in cur.fetchall()}
             for m in matches:
                 mid = str(m.get("id", ""))
+                m["myTickets"] = my_counts.get(mid, 0)
                 if mid in base_prices:
                     m["basePrice"] = base_prices[mid]
                     m["tiers"] = {t: {"price": int(round(base_prices[mid] * section_price_multiplier(t)))} for t in ("FIRST", "SECOND", "THIRD")}
@@ -1086,6 +1108,13 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 self._send_json(403, {"ok": False, "error": "Admin access required"})
                 return
 
+            ensure_unlock_tables(cur)
+            cur.execute("SELECT 1 FROM gate_unlocks WHERE token_hash = %s AND expires_at > NOW()", (session_hash(self.headers.get("Authorization")),))
+            if not cur.fetchall():
+                cur.close()
+                self._send_json(403, {"ok": False, "error": "انتهت صلاحية الدخول، اقفل وافتح Gate Access تاني"})
+                return
+
             cur.execute(
                 "SELECT id FROM users WHERE LOWER(email) = %s AND role NOT IN ('gate', 'staff') LIMIT 1",
                 (new_email,),
@@ -1228,6 +1257,59 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True, **lists})
         except Exception:
             print(f"[ADMIN LISTS]\n{traceback.format_exc()}", flush=True)
+            self._send_json(500, {"ok": False, "error": SERVER_ERROR})
+        finally:
+            if conn:
+                conn.close()
+
+    def _handle_gate_unlock(self, step: str):
+        """step 'request': admin password -> emailed code. step 'verify': code -> 5 minutes of gate access."""
+        conn = None
+        try:
+            data = self._read_json_body()
+            conn = get_db_connection()
+            cur = conn.cursor(dictionary=True)
+            auth = self.headers.get("Authorization")
+            user = get_auth_user(cur, auth)
+            if not user or (user.get("role") or "").lower() != "admin":
+                self._send_json(403, {"ok": False, "error": "Admins only"})
+                return
+            ensure_unlock_tables(cur)
+            key = f"gate-unlock:{user['id']}"
+            if step == "request":
+                cur.execute("SELECT password_hash FROM users WHERE id = %s", (user["id"],))
+                if not verify_password(str(data.get("password") or ""), cur.fetchone()["password_hash"]):
+                    self._send_json(400, {"ok": False, "error": "باسورد الأدمن غلط"})
+                    return
+                code = f"{secrets.randbelow(900000) + 100000:06d}"
+                cur.execute("DELETE FROM otp_attempts WHERE email = %s", (key,))
+                cur.execute("REPLACE INTO otp_codes (email, code_hash, expires_at) VALUES (%s, %s, NOW() + INTERVAL 3 MINUTE)", (key, hash_token(code)))
+                conn.commit()
+                sent, _ = send_email_smtp(ADMIN_OTP_EMAIL, "Kick Ticket - Gate Access code", f"Your Gate Access code is {code}. It expires in 3 minutes.")
+                if not sent:
+                    self._send_json(502, {"ok": False, "error": "تعذر إرسال الكود على الإيميل، حاول تاني"})
+                    return
+                self._send_json(200, {"ok": True})
+                return
+            cur.execute("SELECT code_hash FROM otp_codes WHERE email = %s AND expires_at > NOW() FOR UPDATE", (key,))
+            row = cur.fetchone()
+            if not row:
+                self._send_json(400, {"ok": False, "error": "الكود انتهى، اطلب كود جديد"})
+                return
+            if not hmac.compare_digest(row["code_hash"], hash_token(str(data.get("otp") or "").strip())):
+                cur.execute("INSERT INTO otp_attempts (email, failed) VALUES (%s, 1) ON DUPLICATE KEY UPDATE failed = failed + 1", (key,))
+                cur.execute("SELECT failed FROM otp_attempts WHERE email = %s", (key,))
+                if cur.fetchone()["failed"] >= 5:
+                    cur.execute("DELETE FROM otp_codes WHERE email = %s", (key,))
+                conn.commit()
+                self._send_json(400, {"ok": False, "error": "الكود غلط (بعد 5 محاولات بيتلغي)"})
+                return
+            cur.execute("DELETE FROM otp_codes WHERE email = %s", (key,))
+            cur.execute("REPLACE INTO gate_unlocks (token_hash, expires_at) VALUES (%s, NOW() + INTERVAL 5 MINUTE)", (session_hash(auth),))
+            conn.commit()
+            self._send_json(200, {"ok": True})
+        except Exception:
+            print(f"[GATE UNLOCK]\n{traceback.format_exc()}", flush=True)
             self._send_json(500, {"ok": False, "error": SERVER_ERROR})
         finally:
             if conn:

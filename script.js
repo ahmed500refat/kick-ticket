@@ -214,6 +214,7 @@ function normalizeServerMatch(m) {
     : (Array.isArray(m.held_seats) ? m.held_seats.map(normalizeSeatLabel) : []);
 
   return {
+    myTickets: Number(m.myTickets) || 0,
     id: String(m.id),
     homeTeam: home,
     awayTeam: away,
@@ -868,7 +869,38 @@ function initAccountPage() {
   box.querySelector('#account-logout').addEventListener('click', performLogout);
 }
 
+// Put the support email here to show it in the policy window
+const SUPPORT_EMAIL = 'kickticket25@gmail.com';
+
+function addPolicyLink() {
+  if (document.getElementById('kt-policy-link')) return;
+  const link = document.createElement('button');
+  link.type = 'button';
+  link.id = 'kt-policy-link';
+  link.textContent = L('Booking policy and contact', 'سياسة الحجز والتواصل');
+  link.style.cssText = 'display:block;margin:24px auto;background:none;border:0;color:inherit;opacity:.7;text-decoration:underline;cursor:pointer;font:inherit';
+  link.onclick = () => {
+    const dialog = document.createElement('dialog');
+    dialog.style.cssText = 'max-width:420px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--text);padding:20px';
+    const items = [
+      L('Up to 5 tickets per account for each match.', 'الحد الأقصى 5 تذاكر لكل أكونت في الماتش الواحد.'),
+      L('A selected seat is held for you for 10 minutes.', 'الكرسي اللي تختاره بيتحجز باسمك 10 دقايق.'),
+      L('Each QR code is checked at the gate.', 'كل تذكرة ليها QR بيتفحص على البوابة.'),
+      L('Cancelling a ticket is not available on the website.', 'إلغاء التذكرة مش متاح من الموقع حالياً.')
+    ];
+    dialog.innerHTML = `<h3>${esc(link.textContent)}</h3><ul>${items.map(i => `<li>${esc(i)}</li>`).join('')}</ul>
+      ${SUPPORT_EMAIL ? `<p>${esc(L('Contact us', 'للتواصل'))}: <a href="mailto:${esc(SUPPORT_EMAIL)}">${esc(SUPPORT_EMAIL)}</a></p>` : ''}
+      <button type="button" class="btn sm">${esc(L('Close', 'إغلاق'))}</button>`;
+    dialog.querySelector('button').onclick = () => dialog.remove();
+    dialog.addEventListener('close', () => dialog.remove());
+    document.body.append(dialog);
+    dialog.showModal();
+  };
+  (document.querySelector('main') || document.body).append(link);
+}
+
 function updateNavbarAuth() {
+  addPolicyLink();
   const nav = document.querySelector('.nav');
   if (!nav) return;
 
@@ -1199,6 +1231,11 @@ function initMatchesPage() {
     const actionBtn = gateMode
       ? `<a class="btn sm" data-gate-match="${esc(m.id)}" href="gate.html">Verify</a>`
       : `<a class="btn" data-match="${esc(m.id)}" href="seats.html">Book tickets</a>`;
+    const free = Math.max(0, (Number(m.capacity) || 10000) - (Number(m.sold) || 0));
+    const badge = gateMode ? '' : free === 0
+      ? `<div style="color:#f87171;font-weight:800">${esc(L('Sold out', 'التذاكر خلصت'))}</div>`
+      : free <= (Number(m.capacity) || 10000) * 0.1
+        ? `<div style="color:#f59e0b;font-weight:800">${esc(L('Few tickets left', 'فاضل عدد قليل'))}</div>` : '';
     return `
     <article class="card"
       data-tournament="${esc(m.tournament)}"
@@ -1212,8 +1249,9 @@ function initMatchesPage() {
       <div class="kt-countdown" data-countdown="${esc(m.dateLabel)}"></div>
       <div class="teams">${renderTeamLabel(m.homeTeam)} <span class="muted" style="font-size:15px">vs</span> ${renderTeamLabel(m.awayTeam)}</div>
       <div class="muted">${esc(m.venue)}</div>
+      ${badge}
       ${gateMode ? '' : `<div class="muted" style="font-size:13px">1st: EGP ${m.tiers?.FIRST?.price ?? 200} · 2nd: EGP ${m.tiers?.SECOND?.price ?? 100} · 3rd: EGP ${m.tiers?.THIRD?.price ?? 75}</div>`}
-      <div class="row">${gateMode ? `<span class="muted">Ticket verification</span>` : `<b>From EGP ${m.tiers?.THIRD?.price ?? 75}</b>`}${actionBtn}</div>
+      <div class="row">${gateMode ? `<span class="muted">Ticket verification</span>` : `<b>From EGP ${m.tiers?.THIRD?.price ?? 75}</b>`}${!gateMode && free === 0 ? '' : actionBtn}</div>
     </article>
   `;
   }).join('');
@@ -1356,6 +1394,8 @@ function initSeatsPage() {
     return;
   }
   const MAX_SEATS = 5;
+  const owned = Number(match.myTickets) || 0;
+  const seatsLeft = Math.max(0, MAX_SEATS - owned);
   let activeTier = 'FIRST';
   let activeRow = 1;
   if (window.__ktPickedMatchId !== String(match.id)) {
@@ -1374,6 +1414,11 @@ function initSeatsPage() {
       `🎟️ The limit for each match is ${MAX_SEATS} tickets in total per account, booked all at once or one at a time.`,
       `🎟️ الحد الأقصى لحجز المباراة ${MAX_SEATS} تذاكر لكل أكونت، احجزهم مرة واحدة أو على كذا مرة.`
     );
+    if (getCurrentUser()) {
+      note.textContent += seatsLeft
+        ? L(` You can still book ${seatsLeft}.`, ` فاضلك ${seatsLeft} تذاكر.`)
+        : L(' You have reached the limit for this match.', ' إنت وصلت للحد في الماتش ده.');
+    }
     tierTabs.parentElement.insertBefore(note, tierTabs);
   }
 
@@ -1488,8 +1533,8 @@ function initSeatsPage() {
 
   const showLimitWarning = () => {
     const msg = L(
-      `The limit is ${MAX_SEATS} tickets for each match. Remove a seat to choose another one.`,
-      `الحد الأقصى للمباراة ${MAX_SEATS} تذاكر. شيل مقعد علشان تختار مقعد تاني.`
+      `You can book ${seatsLeft} more tickets for this match (limit ${MAX_SEATS}).`,
+      `فاضلك ${seatsLeft} تذاكر في الماتش ده (الحد ${MAX_SEATS}).`
     );
     let toast = document.getElementById('kt-toast');
     if (!toast) {
@@ -1589,7 +1634,7 @@ function initSeatsPage() {
           seat.classList.remove('selected');
           seat.setAttribute('aria-pressed', 'false');
         } else {
-          if (picked.size >= MAX_SEATS) {
+          if (picked.size >= seatsLeft) {
             showLimitWarning();
             return;
           }
@@ -1950,6 +1995,30 @@ function initTicketPage() {
   });
 }
 
+function ticketLinks(t) {
+  const match = getMatches().find(m => String(m.id) === String(t.matchId));
+  const label = match?.dateLabel || t.details;
+  const venue = t.venue || match?.venue || '';
+  const links = [];
+  const ts = parseMatchTimestamp(label);
+  if (ts) {
+    const pad = n => String(n).padStart(2, '0');
+    const day = d => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
+    const start = new Date(ts);
+    // No kickoff time yet: add it as an all-day event
+    const dates = /\d{1,2}:\d{2}/.test(label)
+      ? [start, new Date(ts + 2 * 3600000)].map(d => d.toISOString().replace(/[-:]|\.\d{3}/g, '')).join('/')
+      : `${day(start)}/${day(new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1))}`;
+    const url = 'https://calendar.google.com/calendar/render?' + new URLSearchParams({ action: 'TEMPLATE', text: t.matchTitle, dates, location: venue });
+    links.push(`<a class="btn sm alt" target="_blank" rel="noopener" href="${esc(url)}">📅 ${esc(L('Add to calendar', 'ضيف للتقويم'))}</a>`);
+  }
+  if (venue) {
+    const url = 'https://www.google.com/maps/search/?' + new URLSearchParams({ api: '1', query: `${venue}, Egypt` });
+    links.push(`<a class="btn sm alt" target="_blank" rel="noopener" href="${esc(url)}">📍 ${esc(L('Stadium map', 'مكان الاستاد'))}</a>`);
+  }
+  return links.join('');
+}
+
 function initMyTicketsPage() {
   const list = document.getElementById('my-tickets-list');
   if (!list) return;
@@ -1970,6 +2039,7 @@ function initMyTicketsPage() {
       <div class="row">
         <span class="chip ${t.status === 'Used' ? 'used' : 'ok'}">${esc(t.status)}</span>
         <a class="btn sm" data-ticket-code="${esc(t.code)}" href="ticket.html">View QR</a>
+        ${ticketLinks(t)}
       </div>
     </article>`;
   }).join('');
@@ -2496,8 +2566,11 @@ function initAdminPage() {
       }
     });
     if (window.location.hash === '#gate-access') {
-      gateModal.hidden = false;
-      gateEmailInput?.focus();
+      gateModal.hidden = true;
+      askGateUnlock(() => {
+        gateModal.hidden = false;
+        gateEmailInput?.focus();
+      });
     }
   }
 
@@ -2552,6 +2625,60 @@ function initAdminPage() {
     });
   }
   renderAdmin();
+}
+
+// Admin password, then an emailed code, before Gate Access opens
+function askGateUnlock(onUnlocked) {
+  if (document.getElementById('kt-gate-unlock')) return;
+  const dialog = document.createElement('dialog');
+  dialog.id = 'kt-gate-unlock';
+  dialog.style.cssText = 'width:min(360px,90vw);border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--text);padding:20px';
+  dialog.innerHTML = `
+    <form style="display:flex;flex-direction:column;gap:12px">
+      <h3 style="margin:0">Gate Access</h3>
+      <label for="kt-gu-input">${esc(L('Admin password', 'باسورد الأدمن'))}</label>
+      <input id="kt-gu-input" type="password" required autocomplete="current-password" />
+      <div class="muted" role="status"></div>
+      <button type="submit" class="btn">${esc(L('Continue', 'متابعة'))}</button>
+      <button type="button" class="btn alt">${esc(L('Cancel', 'إلغاء'))}</button>
+    </form>`;
+  const input = dialog.querySelector('input');
+  const msg = dialog.querySelector('[role="status"]');
+  const submit = dialog.querySelector('[type="submit"]');
+  const close = () => {
+    dialog.remove();
+    history.replaceState(null, '', 'admin.html');
+  };
+  dialog.querySelector('.alt').onclick = close;
+  dialog.addEventListener('cancel', close);
+  let step = 'request';
+  dialog.querySelector('form').onsubmit = async e => {
+    e.preventDefault();
+    submit.disabled = true;
+    msg.textContent = '';
+    try {
+      await apiRequest(`/admin/gate-unlock/${step}`, {
+        method: 'POST',
+        body: JSON.stringify(step === 'request' ? { password: input.value } : { otp: input.value })
+      });
+      if (step === 'request') {
+        step = 'verify';
+        input.value = '';
+        input.type = 'text';
+        input.inputMode = 'numeric';
+        input.autocomplete = 'one-time-code';
+        dialog.querySelector('label').textContent = L('Code sent to the admin email', 'الكود اللي اتبعت على إيميل الأدمن');
+      } else {
+        dialog.remove();
+        onUnlocked();
+      }
+    } catch (err) {
+      msg.textContent = err.message;
+    }
+    submit.disabled = false;
+  };
+  document.body.append(dialog);
+  dialog.showModal();
 }
 
 function startAutoExpiryWatcher() {
