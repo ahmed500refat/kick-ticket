@@ -1089,9 +1089,7 @@ function initAuthPage() {
         resolvedEmail = res.email || contact;
         step2El.hidden = false;
         msgEl.style.color = '#4ade80';
-        msgEl.textContent = res.devOtp
-          ? `${res.message} — كود الاختبار: ${res.devOtp}`
-          : (res.message || 'تم إرسال الرمز إلى الجيميل، أدخله خلال 3 دقائق');
+        msgEl.textContent = res.message || 'تم إرسال الرمز إلى الجيميل، أدخله خلال 3 دقائق';
         startCountdown();
       } catch (err) {
         sendBtn.disabled = false;

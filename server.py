@@ -821,6 +821,8 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             conn = get_db_connection()
             cur = conn.cursor()
             cur.execute("CREATE TABLE IF NOT EXISTS otp_codes (email VARCHAR(190) PRIMARY KEY, code_hash VARCHAR(64) NOT NULL, expires_at DATETIME NOT NULL)")
+            cur.execute("CREATE TABLE IF NOT EXISTS otp_attempts (email VARCHAR(190) PRIMARY KEY, failed INT NOT NULL)")
+            cur.execute("DELETE FROM otp_attempts WHERE email = %s", (email,))
             otp_code = f"{secrets.randbelow(900000) + 100000:06d}"
             expires = datetime.utcnow() + timedelta(minutes=3)
             cur.execute(
@@ -832,7 +834,7 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             sent, info = send_email_smtp(email, "Kick Ticket - Verification Code (OTP)", f"رمز التحقق الخاص بك هو: {otp_code}\nصالح لمدة 3 دقائق فقط.")
             print(f"[OTP] to={email} sent={sent} info={info}", flush=True)
             if not sent:
-                self._send_json(200, {"ok": True, "email_sent": False, "email": email, "devOtp": otp_code, "message": "تعذر إرسال الجيميل حالياً — أدخل كود الاختبار الظاهر لإتمام التغيير"})
+                self._send_json(502, {"ok": False, "error": "تعذر إرسال الإيميل حالياً، حاول تاني بعد شوية", "message": "تعذر إرسال الإيميل حالياً، حاول تاني بعد شوية"})
                 return
             self._send_json(200, {"ok": True, "email_sent": True, "email": email, "message": "تم إرسال رمز التحقق إلى الجيميل"})
         except Exception as exc:
@@ -863,11 +865,21 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         try:
             conn = get_db_connection()
             cur = conn.cursor()
-            cur.execute("SELECT code_hash FROM otp_codes WHERE email = %s AND expires_at > NOW()", (email,))
+            cur.execute("CREATE TABLE IF NOT EXISTS otp_attempts (email VARCHAR(190) PRIMARY KEY, failed INT NOT NULL)")
+            cur.execute("SELECT code_hash FROM otp_codes WHERE email = %s AND expires_at > NOW() FOR UPDATE", (email,))
             row = cur.fetchone()
             if not row or not hmac.compare_digest(row[0], hash_token(otp)):
+                message = "رمز التحقق غير صحيح أو منتهي الصلاحية"
+                if row:
+                    # A code is cancelled after 5 wrong tries
+                    cur.execute("INSERT INTO otp_attempts (email, failed) VALUES (%s, 1) ON DUPLICATE KEY UPDATE failed = failed + 1", (email,))
+                    cur.execute("SELECT failed FROM otp_attempts WHERE email = %s", (email,))
+                    if cur.fetchone()[0] >= 5:
+                        cur.execute("DELETE FROM otp_codes WHERE email = %s", (email,))
+                        message = "غلطت 5 مرات، الرمز اتلغى. اطلب رمز جديد"
+                    conn.commit()
                 cur.close()
-                self._send_json(400, {"ok": False, "error": "Invalid or expired OTP", "message": "رمز التحقق غير صحيح أو منتهي الصلاحية"})
+                self._send_json(400, {"ok": False, "error": message, "message": message})
                 return
             cur.execute("SELECT id FROM users WHERE LOWER(email) = LOWER(%s)", (email,))
             u_row = cur.fetchone()
