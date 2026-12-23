@@ -1382,6 +1382,50 @@ function initMatchesPage() {
   applyFilter();
 }
 
+// Battery-style meter: solid cells are booked tickets, faded cells are the seats picked now
+function renderTicketMeter(out, continueBtn, priceEl, owned, picking, max) {
+  if (!out) return;
+  let meter = document.getElementById('kt-ticket-meter');
+  if (!meter) {
+    meter = document.createElement('div');
+    meter.id = 'kt-ticket-meter';
+    meter.setAttribute('role', 'status');
+    meter.style.cssText = 'margin:4px 0 16px';
+    out.before(meter);
+  }
+  const booked = Math.min(owned, max);
+  const left = Math.max(0, max - booked - picking);
+  const full = booked >= max;
+  const cells = Array.from({ length: max }, (_, i) => {
+    const on = i < booked + picking;
+    return `<span style="flex:1;border-radius:4px;background:${on ? 'var(--accent, #2ee59d)' : 'var(--line, #334155)'};opacity:${on && i >= booked ? '.5' : '1'};transition:background .3s,opacity .3s"></span>`;
+  }).join('');
+  const text = full
+    ? L(`You've booked all ${max} tickets for this match`, `حجزت الـ ${max} تذاكر بتوع الماتش ده`)
+    : L(`${left} of ${max} tickets left for this match`, `فاضلك ${left} من ${max} تذاكر في الماتش ده`);
+  meter.innerHTML = `
+    <div aria-hidden="true" style="display:flex;align-items:center;gap:3px;max-width:220px">
+      <div style="flex:1;display:flex;gap:3px;height:30px;padding:4px;border:2px solid var(--muted, #94a3b8);border-radius:9px">${cells}</div>
+      <span style="width:5px;height:12px;border-radius:0 3px 3px 0;background:var(--muted, #94a3b8);transform:scaleX(${isAr() ? -1 : 1})"></span>
+    </div>
+    <div style="margin-top:8px;font-size:14px;font-weight:600">${text}</div>`;
+
+  // At the limit there is nothing to select, so offer the tickets page instead
+  [out, priceEl?.parentElement, continueBtn, continueBtn?.nextElementSibling].forEach(el => {
+    if (el && el.id !== 'kt-meter-tickets') el.style.display = full ? 'none' : '';
+  });
+  let link = document.getElementById('kt-meter-tickets');
+  if (full && !link) {
+    link = document.createElement('a');
+    link.id = 'kt-meter-tickets';
+    link.className = 'btn';
+    link.href = 'my-tickets.html';
+    link.style.cssText = 'display:block;text-align:center;text-decoration:none';
+    link.textContent = L('My tickets', 'تذاكري');
+    meter.after(link);
+  } else if (!full) link?.remove();
+}
+
 function initSeatsPage() {
   const seatsContainer = document.getElementById('seats-container') || document.querySelector('.seats');
   const continueBtn = document.getElementById('continue-booking');
@@ -1398,6 +1442,19 @@ function initSeatsPage() {
     window.location.href = 'index.html';
     return;
   }
+  const heading = document.querySelector('main h1');
+  if (heading && !document.getElementById('kt-seats-back')) {
+    const back = document.createElement('a');
+    back.id = 'kt-seats-back';
+    back.href = 'index.html';
+    back.setAttribute('aria-label', L('Back to home', 'الرجوع للرئيسية'));
+    back.style.cssText = 'display:inline-flex;align-items:center;gap:10px;margin-bottom:16px;padding:10px 20px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--text);font-weight:600;text-decoration:none';
+    back.innerHTML = `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" style="transform:scaleX(${isAr() ? -1 : 1})"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>${L('Home', 'الرئيسية')}</span>`;
+    const row = document.createElement('div');
+    row.append(back);
+    heading.before(row);
+  }
+
   const MAX_SEATS = 5;
   const owned = Number(match.myTickets) || 0;
   const seatsLeft = Math.max(0, MAX_SEATS - owned);
@@ -1410,22 +1467,6 @@ function initSeatsPage() {
     localStorage.removeItem('selectedSeats');
   }
   const picked = window.__ktPicked;
-
-  if (tierTabs && !document.getElementById('kt-limit-note')) {
-    const note = document.createElement('div');
-    note.id = 'kt-limit-note';
-    note.className = 'kt-limit-note';
-    note.textContent = L(
-      `🎟️ The limit for each match is ${MAX_SEATS} tickets in total per account, booked all at once or one at a time.`,
-      `🎟️ الحد الأقصى لحجز المباراة ${MAX_SEATS} تذاكر لكل أكونت، احجزهم مرة واحدة أو على كذا مرة.`
-    );
-    if (getCurrentUser()) {
-      note.textContent += seatsLeft
-        ? L(` You can still book ${seatsLeft}.`, ` فاضلك ${seatsLeft} تذاكر.`)
-        : L(' You have reached the limit for this match.', ' إنت وصلت للحد في الماتش ده.');
-    }
-    tierTabs.parentElement.insertBefore(note, tierTabs);
-  }
 
   const normSeatKey = s => normalizeSeatLabel(s).toLowerCase();
   const takenSet = new Set((match?.takenSeats || []).map(normSeatKey));
@@ -1553,12 +1594,8 @@ function initSeatsPage() {
     toast.classList.add('show');
     clearTimeout(toast._t);
     toast._t = setTimeout(() => toast.classList.remove('show'), 4500);
-    const note = document.getElementById('kt-limit-note');
-    if (note) {
-      note.classList.remove('kt-limit-flash');
-      void note.offsetWidth;
-      note.classList.add('kt-limit-flash');
-    }
+    document.getElementById('kt-ticket-meter')?.animate(
+      [{ transform: 'scale(1)' }, { transform: 'scale(1.05)' }, { transform: 'scale(1)' }], { duration: 350, iterations: 2 });
   };
 
   const renderSelection = () => {
@@ -1598,6 +1635,7 @@ function initSeatsPage() {
         ? L(`Hold ${list.length} seats and continue`, `احجز ${list.length} مقاعد وكمّل`)
         : L('Hold seat and continue', 'احجز المقعد وكمّل');
     }
+    renderTicketMeter(out, continueBtn, priceEl, getCurrentUser() ? owned : 0, list.length, MAX_SEATS);
   };
 
   const renderRowsDropdown = () => {
