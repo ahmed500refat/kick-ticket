@@ -294,7 +294,7 @@ def get_auth_user(cursor, auth_header: str | None) -> dict | None:
 
 
 HOLD_MINUTES = 10
-MAX_TICKETS_PER_MATCH = 4
+MAX_TICKETS_PER_MATCH = 5
 SERVER_ERROR = "حصلت مشكلة في السيرفر، حاول تاني"
 
 

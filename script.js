@@ -1354,7 +1354,7 @@ function initSeatsPage() {
     window.location.href = 'index.html';
     return;
   }
-  const MAX_SEATS = 4;
+  const MAX_SEATS = 5;
   let activeTier = 'FIRST';
   let activeRow = 1;
   if (window.__ktPickedMatchId !== String(match.id)) {
@@ -1370,8 +1370,8 @@ function initSeatsPage() {
     note.id = 'kt-limit-note';
     note.className = 'kt-limit-note';
     note.textContent = L(
-      `🎟️ You can book up to ${MAX_SEATS} seats per account for each match, from any class. Pick them all, see the total, then pay once.`,
-      `🎟️ مسموح بحد أقصى ${MAX_SEATS} مقاعد لكل أكونت في الماتش الواحد، ومن أي درجة. اختارهم كلهم، وشوف الإجمالي، وبعدين ادفع مرة واحدة.`
+      `🎟️ The limit for each match is ${MAX_SEATS} tickets in total per account, booked all at once or one at a time.`,
+      `🎟️ الحد الأقصى لحجز المباراة ${MAX_SEATS} تذاكر لكل أكونت، احجزهم مرة واحدة أو على كذا مرة.`
     );
     tierTabs.parentElement.insertBefore(note, tierTabs);
   }
@@ -1487,8 +1487,8 @@ function initSeatsPage() {
 
   const showLimitWarning = () => {
     const msg = L(
-      `You can only select ${MAX_SEATS} seats in one order. Remove a seat to choose another one.`,
-      `ينفع تختار ${MAX_SEATS} مقاعد بس في الطلب الواحد. شيل مقعد علشان تختار مقعد تاني.`
+      `The limit is ${MAX_SEATS} tickets for each match. Remove a seat to choose another one.`,
+      `الحد الأقصى للمباراة ${MAX_SEATS} تذاكر. شيل مقعد علشان تختار مقعد تاني.`
     );
     let toast = document.getElementById('kt-toast');
     if (!toast) {
@@ -1631,10 +1631,12 @@ function initSeatsPage() {
       try {
         await holdSeats(match.id, [...picked.values()]);
       } catch (e) {
-        alert(e.status ? e.message : NO_SERVER_MSG());
-        continueBtn.disabled = false;
-        await refreshSeats();
-        return;
+        if (e.status) {
+          alert(e.message);
+          continueBtn.disabled = false;
+          await refreshSeats();
+          return;
+        }
       }
       window.location.href = 'checkout.html';
     };
@@ -1643,8 +1645,6 @@ function initSeatsPage() {
   renderRowsDropdown();
   renderSeatsForRow();
 }
-
-const NO_SERVER_MSG = () => L('Could not reach the server, please try again.', 'مقدرناش نوصل للسيرفر، حاول تاني.');
 
 function holdSeats(matchId, seats) {
   return apiRequest('/holds', {
@@ -1743,6 +1743,7 @@ function initCheckoutPage() {
     const user = getCurrentUser();
     const cardHolder = document.getElementById('nm')?.value?.trim();
 
+    if (SERVER_ONLINE) {
       const digits = (document.getElementById('cn')?.value || '').replace(/\D/g, '');
       payBtn.disabled = true;
       try {
@@ -1776,10 +1777,35 @@ function initCheckoutPage() {
         return;
       } catch (e) {
         payBtn.disabled = false;
-        alert(e.status ? e.message : NO_SERVER_MSG());
+        alert(e.message || 'تعذر إتمام الحجز على السيرفر');
         if (e.status === 409) window.location.href = 'seats.html';
         return;
       }
+    }
+
+    const newTickets = seatList.map(seat => ({
+      code: `KT-${Math.random().toString(36).substring(2, 8).toUpperCase()}`,
+      matchId: match.id, matchTitle: `${match.homeTeam} vs ${match.awayTeam}`,
+      details: `${match.tournament} · ${match.dateLabel}`, venue: match.venue,
+      seat: seat.label, seatDisplay: formatSeatDisplay(seat),
+      holderName: cardHolder || user?.name || 'Fan', price: priceOf(seat), status: 'Valid'
+    }));
+    saveTickets([...newTickets, ...getTickets()]);
+    localStorage.setItem('activeTicketCode', newTickets[0].code);
+    localStorage.setItem('activeOrderCodes', JSON.stringify(newTickets.map(t => t.code)));
+    localStorage.removeItem('selectedSeats');
+
+    const matches = getMatches();
+    const idx = matches.findIndex(m => String(m.id) === String(match.id));
+    if (idx !== -1) {
+      matches[idx].sold = (Number(matches[idx].sold) || 0) + seatList.length;
+      seatList.forEach(seat => {
+        if (matches[idx].tiers?.[seat.section]) matches[idx].tiers[seat.section].sold = (Number(matches[idx].tiers[seat.section].sold) || 0) + 1;
+      });
+      matches[idx].takenSeats = [...new Set([...(matches[idx].takenSeats || []).map(normalizeSeatLabel), ...seatList.map(x => normalizeSeatLabel(x.label))])];
+      saveMatches(matches);
+    }
+    window.location.href = 'ticket.html';
   });
 }
 
