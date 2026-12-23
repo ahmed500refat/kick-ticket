@@ -302,7 +302,7 @@ def over_ticket_limit(cur, user_id, match_id, wanted):
     """Error text when this account would pass the per-match limit, else None."""
     cur.execute("SELECT id FROM users WHERE id = %s FOR UPDATE", (user_id,))  # one request at a time per account
     cur.fetchall()
-    cur.execute("SELECT id FROM tickets WHERE user_id = %s AND match_id = %s AND status != 'Cancelled' FOR UPDATE", (user_id, match_id))
+    cur.execute("SELECT code FROM tickets WHERE user_id = %s AND match_id = %s AND status != 'Cancelled' FOR UPDATE", (user_id, match_id))
     owned = len(cur.fetchall())
     if owned + wanted <= MAX_TICKETS_PER_MATCH:
         return None
