@@ -364,6 +364,28 @@ def get_or_create_id(cur, table: str, name: str):
     return cur.lastrowid
 
 
+PHONE_ERROR = "رقم الموبايل لازم يكون 11 رقم ويبدأ بـ 010 أو 011 أو 012 أو 015"
+PHONE_TAKEN = "رقم الموبايل ده مستخدم في أكونت تاني"
+
+
+def normalize_phone(value) -> str:
+    """Latin digits without spaces or dashes; +20 1x... becomes 01x..."""
+    phone = str(value or "").translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
+    phone = re.sub(r"[\s\-()]", "", phone)
+    return re.sub(r"^(\+20|0020)(?=1)", "0", phone)
+
+
+def valid_phone(phone: str) -> bool:
+    return bool(re.fullmatch(r"01[0125][0-9]{8}", phone))
+
+
+def phone_taken(cur, phone: str, own_id=0) -> bool:
+    cur.execute("SELECT GET_LOCK(%s, 5)", (f"phone:{phone}",))  # released when the connection closes
+    cur.fetchall()
+    cur.execute("SELECT id FROM users WHERE phone = %s AND id != %s LIMIT 1", (phone, own_id))
+    return bool(cur.fetchall())
+
+
 def section_price_multiplier(section: str) -> float:
     s = (section or "").strip().lower()
     if "first" in s or "1" in s or "أولى" in s or "اولى" in s:
@@ -654,10 +676,13 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         raw_un = (data.get("username") or "").strip().lstrip("@")
         username = raw_un[:60] if raw_un else None
         email = (data.get("email") or "").strip().lower()
-        phone = (data.get("phone") or "").strip() or None
+        phone = normalize_phone(data.get("phone"))
         password = data.get("password") or ""
 
-        if not name or not email or len(password) < 4:
+        if not valid_phone(phone):
+            self._send_json(400, {"ok": False, "error": PHONE_ERROR})
+            return
+        if not name or "@" not in email or len(password) < 4:
             self._send_json(400, {"ok": False, "error": "Name, valid email, and password are required"})
             return
 
@@ -670,6 +695,10 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             if cur.fetchone():
                 cur.close()
                 self._send_json(409, {"ok": False, "error": "Email already registered"})
+                return
+            if phone_taken(cur, phone):
+                cur.close()
+                self._send_json(409, {"ok": False, "error": PHONE_TAKEN})
                 return
             if has_un and username:
                 cur.execute("SELECT id FROM users WHERE LOWER(username) = LOWER(%s) LIMIT 1", (username,))
@@ -744,14 +773,20 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         try:
             conn = get_db_connection()
             cur = conn.cursor(dictionary=True)
-            cur.execute("SELECT * FROM users WHERE LOWER(email) = LOWER(%s) LIMIT 1", (email,))
-            user_row = cur.fetchone()
+            if "@" in email:
+                cur.execute("SELECT * FROM users WHERE LOWER(email) = LOWER(%s) LIMIT 1", (email,))
+                user_row = cur.fetchone()
+            else:
+                cur.execute("SELECT * FROM users WHERE phone = %s LIMIT 2", (normalize_phone(email),))
+                rows = cur.fetchall()
+                # A number shared by two old accounts cannot be used to log in
+                user_row = rows[0] if len(rows) == 1 else None
             stored_pw = ""
             if user_row:
                 stored_pw = user_row.get("password_hash") or user_row.get("password") or user_row.get("pass_hash") or ""
             if not user_row or not verify_password(password, stored_pw):
                 cur.close()
-                self._send_json(401, {"ok": False, "error": "Invalid email or password"})
+                self._send_json(401, {"ok": False, "error": "الإيميل أو رقم الموبايل أو كلمة السر غلط"})
                 return
 
             user_id = user_row["id"]
@@ -950,8 +985,14 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 raw_un = str(data.get("username") or "").strip().lstrip("@")
                 new_username = raw_un[:60] if raw_un else None
             new_phone = data.get("phone") if "phone" in data else user["phone"]
-            if isinstance(new_phone, str):
-                new_phone = new_phone.strip() or None
+            new_phone = normalize_phone(new_phone) or None
+            if (user["role"] or "fan") == "fan" or new_phone:
+                if not valid_phone(new_phone or ""):
+                    self._send_json(400, {"ok": False, "error": PHONE_ERROR})
+                    return
+                if phone_taken(cur, new_phone, user["id"]):
+                    self._send_json(409, {"ok": False, "error": PHONE_TAKEN})
+                    return
             new_password = (data.get("password") or "").strip()
 
             if has_un:

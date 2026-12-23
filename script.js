@@ -793,71 +793,59 @@ function initAccountPage() {
     box.parentElement.insertBefore(back, box);
   }
 
-  const gateDisplayName = 'Gate';
-  const headingText = isGate ? gateDisplayName : (user.name || user.email || 'My Account');
+  const headingText = isGate ? 'Gate' : (user.name || user.email || 'My Account');
+  const roleText = isAdmin ? L('Admin', 'أدمن') : isGate ? L('Gate Staff', 'موظف بوابة') : L('Fan', 'مشجع');
+  const icon = d => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+  const infoRow = (path, label, value) => `
+    <div class="kt-acc-row">${icon(path)}<div><small>${esc(label)}</small><b data-no-translate>${esc(value)}</b></div></div>`;
 
-  const gridItems = isGate
-    ? `
-      <div class="kt-account-item"><span>👤 Full name</span><b>${esc(gateDisplayName)}</b></div>
-      <div class="kt-account-item"><span>📧 Email</span><b>${esc(user.email || 'gate@kickticket.local')}</b></div>
-      <div class="kt-account-item"><span>🛡️ Account type</span><b>Gate Staff</b></div>
-    `
-    : isAdmin
-      ? `
-        <div class="kt-account-item"><span>👤 Full name</span><b>${esc(user.name || 'Admin')}</b></div>
-        <div class="kt-account-item"><span>📧 Email</span><b>${esc(user.email || '—')}</b></div>
-        <div class="kt-account-item"><span>🛡️ Account type</span><b>Admin</b></div>
-      `
-      : `
-        <div class="kt-account-item"><span>👤 Full name</span><b>${esc(user.name || '—')}</b></div>
-        <div class="kt-account-item"><span>🔖 Username</span><b>${esc(username || '—')}</b></div>
-        <div class="kt-account-item"><span>📧 Email</span><b>${esc(user.email || '—')}</b></div>
-        <div class="kt-account-item"><span>📱 Phone</span><b>${esc(user.phone || '—')}</b></div>
-        <div class="kt-account-item"><span>🛡️ Account type</span><b>${esc(role)}</b></div>
-        <div class="kt-account-item"><span>🎟️ My tickets</span><b>${ticketsCount}</b></div>
-      `;
-
-  const adminGateBox = isAdmin
-    ? `
-      <div class="kt-account-item" style="grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
-        <div>
-          <span>🔐 Gate Staff Access</span>
-          <div class="muted" style="font-size:12px;margin-top:2px">${esc(L('Manage Gate login email and password', 'إدارة إيميل وباسورد دخول البوابة'))}</div>
-        </div>
-        <button class="btn sm" type="button" id="admin-open-gate-access">${esc(L('Open Gate Access', 'دخول الجيت أكسس'))}</button>
-      </div>
-    `
-    : '';
-
-  const actionsHtml = isGate
-    ? `
-      <div class="kt-account-actions">
-        <button class="btn alt kt-logout-btn" type="button" id="account-logout">🚪 Logout</button>
-      </div>
-      <p class="muted" style="font-size:13px;margin-top:10px">${esc(L('Profile changes are managed by the Admin only. Gate cannot edit anything.', 'التعديل من خلال الأدمن فقط، والـ Gate لا يقدر يعدّل في أي حاجة.'))}</p>
-    `
-    : `
-      <div class="kt-account-actions">
-        <button class="btn" type="button" id="account-update">✏️ Update Profile</button>
-        <button class="btn alt kt-logout-btn" type="button" id="account-logout">🚪 Logout</button>
-      </div>
+  if (!document.getElementById('kt-acc-style')) {
+    const style = document.createElement('style');
+    style.id = 'kt-acc-style';
+    style.textContent = `
+      .kt-acc-head { display: flex; align-items: center; gap: 14px; margin-bottom: 20px; flex-wrap: wrap; }
+      .kt-acc-head h1 { margin: 0; font-size: 24px; }
+      .kt-acc-head .btn { margin-inline-start: auto; }
+      .kt-acc-card { border: 1px solid var(--line); border-radius: 14px; margin-bottom: 12px; }
+      .kt-acc-row { display: flex; align-items: center; gap: 14px; padding: 14px 16px; color: var(--text); text-decoration: none; }
+      .kt-acc-row + .kt-acc-row { border-top: 1px solid var(--line); }
+      .kt-acc-row small { display: block; opacity: .65; }
+      .kt-acc-row b { overflow-wrap: anywhere; }
+      .kt-acc-end { margin-inline-start: auto; }
+      .kt-acc-foot { text-align: center; margin-top: 18px; }
+      .kt-acc-logout { background: none; border: 0; color: #f87171; font: inherit; cursor: pointer; padding: 8px 16px; }
     `;
+    document.head.append(style);
+  }
 
   box.innerHTML = `
-    <div class="kt-account-head">
+    <div class="kt-acc-head">
       <span class="kt-account-avatar">${esc(isGate ? 'G' : getUserInitials(user))}</span>
-      <div class="kt-account-names">
+      <div>
         <h1>${esc(headingText)}</h1>
-        ${!isGate && !isAdmin && username ? `<span class="muted">${esc(username)}</span>` : ''}
+        <span class="muted">${esc(roleText)}${!isGate && !isAdmin && username ? ' · ' + esc(username) : ''}</span>
       </div>
+      ${isGate ? '' : `<button class="btn sm" type="button" id="account-update">${esc(L('Edit', 'تعديل'))}</button>`}
     </div>
 
-    <div class="kt-account-grid">
-      ${gridItems}
-      ${adminGateBox}
+    <div class="kt-acc-card">
+      ${infoRow('M3 6h18v12H3zM3 7l9 7 9-7', L('Email', 'الإيميل'), user.email || '—')}
+      ${isGate || isAdmin ? '' : infoRow('M7 3h10v18H7zM11 18h2', L('Mobile', 'الموبايل'), user.phone || L('Not added yet', 'لسه متضافش'))}
     </div>
 
-    ${actionsHtml}
+    ${isGate || isAdmin ? '' : `
+    <div class="kt-acc-card">
+      <a class="kt-acc-row" href="my-tickets.html">${icon('M3 7h18v3a2 2 0 0 0 0 4v3H3v-3a2 2 0 0 0 0-4z')}<b>${esc(L('My tickets', 'تذاكري'))}</b><span class="kt-acc-end">${ticketsCount}</span></a>
+    </div>`}
+
+    ${isAdmin ? `
+    <div class="kt-acc-card">
+      <div class="kt-acc-row">${icon('M6 11h12v9H6zM9 11V7a3 3 0 0 1 6 0v4')}<b>${esc(L('Gate staff access', 'دخول البوابة'))}</b>
+        <button class="btn sm kt-acc-end" type="button" id="admin-open-gate-access">${esc(L('Open', 'فتح'))}</button></div>
+    </div>` : ''}
+
+    ${isGate ? `<p class="muted">${esc(L('Profile changes are managed by the Admin only.', 'التعديل من خلال الأدمن فقط.'))}</p>` : ''}
+    <div class="kt-acc-foot"><button class="kt-acc-logout" type="button" id="account-logout">${esc(L('Logout', 'تسجيل الخروج'))}</button></div>
   `;
 
   const updateBtn = box.querySelector('#account-update');
@@ -947,6 +935,13 @@ function initAuthPage() {
     const forgotRow = document.querySelector('.kt-forgot-row');
     if (forgotRow) forgotRow.hidden = isRegister;
     errEl.textContent = '';
+    const emInput = document.getElementById('em');
+    if (emInput) {
+      emInput.type = isRegister ? 'email' : 'text';
+      emInput.placeholder = isRegister ? 'example@gmail.com' : L('Email or mobile number', 'الإيميل أو رقم الموبايل');
+      const label = document.querySelector('label[for="em"]');
+      if (label) label.textContent = isRegister ? L('Email', 'الإيميل') : L('Email or mobile number', 'الإيميل أو رقم الموبايل');
+    }
     const go = document.getElementById('auth-go');
     if (go) go.textContent = isRegister ? 'Create account' : 'Log in';
   };
@@ -954,6 +949,7 @@ function initAuthPage() {
   document.querySelectorAll('.tabs button').forEach(tab => {
     tab.addEventListener('click', () => syncAuthTabState(tab.dataset.tab));
   });
+  syncAuthTabState(document.querySelector('.tabs button[aria-selected="true"]')?.dataset.tab || 'login');
 
   const pwInput = document.getElementById('pw');
   if (pwInput) attachPasswordEyeToggle(pwInput);
@@ -1139,7 +1135,12 @@ function initAuthPage() {
     const phone = document.getElementById('ph')?.value?.trim() || '';
 
     if (!email || !password) {
-      errEl.textContent = 'أدخل البريد الإلكتروني وكلمة المرور';
+      errEl.textContent = 'أدخل الإيميل أو رقم الموبايل وكلمة المرور';
+      return;
+    }
+
+    if (mode === 'register' && !phone) {
+      errEl.textContent = L('Mobile number is required', 'رقم الموبايل مطلوب');
       return;
     }
 
