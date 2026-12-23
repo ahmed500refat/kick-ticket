@@ -294,6 +294,19 @@ def get_auth_user(cursor, auth_header: str | None) -> dict | None:
 
 
 HOLD_MINUTES = 10
+MAX_TICKETS_PER_MATCH = 4
+SERVER_ERROR = "حصلت مشكلة في السيرفر، حاول تاني"
+
+
+def over_ticket_limit(cur, user_id, match_id, wanted):
+    """Error text when this account would pass the per-match limit, else None."""
+    cur.execute("SELECT id FROM users WHERE id = %s FOR UPDATE", (user_id,))  # one request at a time per account
+    cur.fetchall()
+    cur.execute("SELECT id FROM tickets WHERE user_id = %s AND match_id = %s AND status != 'Cancelled' FOR UPDATE", (user_id, match_id))
+    owned = len(cur.fetchall())
+    if owned + wanted <= MAX_TICKETS_PER_MATCH:
+        return None
+    return f"الحد الأقصى {MAX_TICKETS_PER_MATCH} تذاكر لكل أكونت في الماتش، وإنت عندك {owned} بالفعل"
 
 
 class SeatUnavailable(Exception):
@@ -424,10 +437,14 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             except Exception as exc:
                 tb = traceback.format_exc()
                 print(f"[HEALTH TRACEBACK]\n{tb}", flush=True)
-                self._send_json(500, {"ok": False, "status": "unhealthy", "error": str(exc) or repr(exc)})
+                print(f"[SERVER ERROR]\n{traceback.format_exc()}", flush=True)
+                self._send_json(500, {"ok": False, "error": SERVER_ERROR, "message": SERVER_ERROR})
             return
         if path == "/api/matches":
             self._handle_get_matches()
+            return
+        if path == "/api/admin/lists":
+            self._handle_admin_lists()
             return
         if path == "/api/me":
             self._handle_get_me()
@@ -586,8 +603,13 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                         taken_by_match[mid].append(label)
             except Exception:
                 pass
+            cur.execute("SELECT id, base_price FROM matches")
+            base_prices = {str(r["id"]): int(r["base_price"]) for r in cur.fetchall()}
             for m in matches:
                 mid = str(m.get("id", ""))
+                if mid in base_prices:
+                    m["basePrice"] = base_prices[mid]
+                    m["tiers"] = {t: {"price": int(round(base_prices[mid] * section_price_multiplier(t)))} for t in ("FIRST", "SECOND", "THIRD")}
                 m["takenSeats"] = taken_by_match.get(mid, [])
                 m["heldSeats"] = held_by_match.get(mid, [])
             cur.close()
@@ -595,7 +617,8 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             tb = traceback.format_exc()
             print(f"[MATCHES TRACEBACK]\n{tb}", flush=True)
-            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc), "traceback": tb})
+            print(f"[SERVER ERROR]\n{traceback.format_exc()}", flush=True)
+            self._send_json(500, {"ok": False, "error": SERVER_ERROR, "message": SERVER_ERROR})
         finally:
             if conn:
                 conn.close()
@@ -614,7 +637,8 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             tb = traceback.format_exc()
             print(f"[ME TRACEBACK]\n{tb}", flush=True)
-            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc), "traceback": tb})
+            print(f"[SERVER ERROR]\n{traceback.format_exc()}", flush=True)
+            self._send_json(500, {"ok": False, "error": SERVER_ERROR, "message": SERVER_ERROR})
         finally:
             if conn:
                 conn.close()
@@ -690,13 +714,15 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 return
             tb = traceback.format_exc()
             print(f"[REGISTER MYSQL TRACEBACK]\n{tb}", flush=True)
-            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc), "traceback": tb})
+            print(f"[SERVER ERROR]\n{traceback.format_exc()}", flush=True)
+            self._send_json(500, {"ok": False, "error": SERVER_ERROR, "message": SERVER_ERROR})
         except Exception as exc:
             if conn:
                 conn.rollback()
             tb = traceback.format_exc()
             print(f"[REGISTER TRACEBACK]\n{tb}", flush=True)
-            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc), "traceback": tb})
+            print(f"[SERVER ERROR]\n{traceback.format_exc()}", flush=True)
+            self._send_json(500, {"ok": False, "error": SERVER_ERROR, "message": SERVER_ERROR})
         finally:
             if conn:
                 conn.close()
@@ -756,7 +782,8 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 conn.rollback()
             tb = traceback.format_exc()
             print(f"[LOGIN TRACEBACK]\n{tb}", flush=True)
-            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc), "traceback": tb})
+            print(f"[SERVER ERROR]\n{traceback.format_exc()}", flush=True)
+            self._send_json(500, {"ok": False, "error": SERVER_ERROR, "message": SERVER_ERROR})
         finally:
             if conn:
                 conn.close()
@@ -814,7 +841,8 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             tb = traceback.format_exc()
             print(f"[FORGOT TRACEBACK]\n{tb}", flush=True)
             err_detail = str(exc) or repr(exc)
-            self._send_json(500, {"ok": False, "error": err_detail, "message": err_detail, "traceback": tb})
+            print(f"[SERVER ERROR]\n{traceback.format_exc()}", flush=True)
+            self._send_json(500, {"ok": False, "error": SERVER_ERROR, "message": SERVER_ERROR})
         finally:
             if conn:
                 conn.close()
@@ -856,7 +884,8 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             tb = traceback.format_exc()
             print(f"[RESET TRACEBACK]\n{tb}", flush=True)
             err_detail = str(exc) or repr(exc)
-            self._send_json(500, {"ok": False, "error": err_detail, "message": err_detail, "traceback": tb})
+            print(f"[SERVER ERROR]\n{traceback.format_exc()}", flush=True)
+            self._send_json(500, {"ok": False, "error": SERVER_ERROR, "message": SERVER_ERROR})
         finally:
             if conn:
                 conn.close()
@@ -964,13 +993,15 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 return
             tb = traceback.format_exc()
             print(f"[PROFILE TRACEBACK]\n{tb}", flush=True)
-            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc), "traceback": tb})
+            print(f"[SERVER ERROR]\n{traceback.format_exc()}", flush=True)
+            self._send_json(500, {"ok": False, "error": SERVER_ERROR, "message": SERVER_ERROR})
         except Exception as exc:
             if conn:
                 conn.rollback()
             tb = traceback.format_exc()
             print(f"[PROFILE TRACEBACK]\n{tb}", flush=True)
-            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc), "traceback": tb})
+            print(f"[SERVER ERROR]\n{traceback.format_exc()}", flush=True)
+            self._send_json(500, {"ok": False, "error": SERVER_ERROR, "message": SERVER_ERROR})
         finally:
             if conn:
                 conn.close()
@@ -1051,7 +1082,8 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 conn.rollback()
             tb = traceback.format_exc()
             print(f"[ADMIN GATE CREDS TRACEBACK]\n{tb}", flush=True)
-            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc)})
+            print(f"[SERVER ERROR]\n{traceback.format_exc()}", flush=True)
+            self._send_json(500, {"ok": False, "error": SERVER_ERROR, "message": SERVER_ERROR})
         finally:
             if conn:
                 conn.close()
@@ -1121,7 +1153,29 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             if conn:
                 conn.rollback()
             print(f"[ADMIN MATCH TRACEBACK]\n{traceback.format_exc()}", flush=True)
-            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc)})
+            print(f"[SERVER ERROR]\n{traceback.format_exc()}", flush=True)
+            self._send_json(500, {"ok": False, "error": SERVER_ERROR, "message": SERVER_ERROR})
+        finally:
+            if conn:
+                conn.close()
+
+    def _handle_admin_lists(self):
+        conn = None
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor(dictionary=True)
+            user = get_auth_user(cur, self.headers.get("Authorization"))
+            if not user or (user.get("role") or "").lower() != "admin":
+                self._send_json(403, {"ok": False, "error": "Admins only"})
+                return
+            lists = {}
+            for table in ("teams", "venues"):
+                cur.execute(f"SELECT name FROM {table} ORDER BY name")
+                lists[table] = [r["name"] for r in cur.fetchall()]
+            self._send_json(200, {"ok": True, **lists})
+        except Exception:
+            print(f"[ADMIN LISTS]\n{traceback.format_exc()}", flush=True)
+            self._send_json(500, {"ok": False, "error": SERVER_ERROR})
         finally:
             if conn:
                 conn.close()
@@ -1143,6 +1197,12 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             user = get_auth_user(cur, self.headers.get("Authorization"))
             if not user:
                 self._send_json(401, {"ok": False, "error": "Please log in again to book tickets"})
+                return
+            conn.commit()
+            limit_error = over_ticket_limit(cur, user["id"], match_id, len(seats))
+            if limit_error:
+                conn.rollback()
+                self._send_json(409, {"ok": False, "error": limit_error})
                 return
             # Release this user's earlier holds that are no longer selected
             cur.execute("SELECT section, row_no, seat_no FROM seat_reservations WHERE match_id = %s AND user_id = %s AND status = 'held'", (match_id, user["id"]))
@@ -1166,7 +1226,8 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             if conn:
                 conn.rollback()
             print(f"[HOLD TRACEBACK]\n{traceback.format_exc()}", flush=True)
-            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc)})
+            print(f"[SERVER ERROR]\n{traceback.format_exc()}", flush=True)
+            self._send_json(500, {"ok": False, "error": SERVER_ERROR, "message": SERVER_ERROR})
         finally:
             if conn:
                 conn.close()
@@ -1227,6 +1288,12 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 unit_price = int(round(base_price * section_price_multiplier(section)))
                 total_amount += unit_price
                 prepared_seats.append((section, row_no, seat_no, holder_name, unit_price))
+            conn.commit()
+            limit_error = over_ticket_limit(cur, user["id"], match_id, len(prepared_seats))
+            if limit_error:
+                conn.rollback()
+                self._send_json(409, {"ok": False, "error": limit_error})
+                return
             claim_seats(cur, user["id"], match_id, [p[:3] for p in prepared_seats])
             cur.execute("INSERT INTO orders (user_id, match_id, total_amount, status) VALUES (%s, %s, %s, 'paid')", (user["id"], match_id, total_amount))
             order_id = cur.lastrowid
@@ -1271,13 +1338,15 @@ class KickTicketHandler(BaseHTTPRequestHandler):
             if getattr(exc, "errno", None) == 1062:
                 self._send_json(409, {"ok": False, "error": "One or more selected seats are already taken"})
             else:
-                self._send_json(500, {"ok": False, "error": str(exc) or repr(exc), "traceback": tb})
+                print(f"[SERVER ERROR]\n{traceback.format_exc()}", flush=True)
+                self._send_json(500, {"ok": False, "error": SERVER_ERROR, "message": SERVER_ERROR})
         except Exception as exc:
             if conn:
                 conn.rollback()
             tb = traceback.format_exc()
             print(f"[ORDER TRACEBACK]\n{tb}", flush=True)
-            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc), "traceback": tb})
+            print(f"[SERVER ERROR]\n{traceback.format_exc()}", flush=True)
+            self._send_json(500, {"ok": False, "error": SERVER_ERROR, "message": SERVER_ERROR})
         finally:
             if conn:
                 conn.close()
@@ -1308,7 +1377,8 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             tb = traceback.format_exc()
             print(f"[TICKETS TRACEBACK]\n{tb}", flush=True)
-            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc), "traceback": tb})
+            print(f"[SERVER ERROR]\n{traceback.format_exc()}", flush=True)
+            self._send_json(500, {"ok": False, "error": SERVER_ERROR, "message": SERVER_ERROR})
         finally:
             if conn:
                 conn.close()
@@ -1336,7 +1406,8 @@ class KickTicketHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             tb = traceback.format_exc()
             print(f"[SINGLE TICKET TRACEBACK]\n{tb}", flush=True)
-            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc), "traceback": tb})
+            print(f"[SERVER ERROR]\n{traceback.format_exc()}", flush=True)
+            self._send_json(500, {"ok": False, "error": SERVER_ERROR, "message": SERVER_ERROR})
         finally:
             if conn:
                 conn.close()
@@ -1382,7 +1453,8 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 conn.rollback()
             tb = traceback.format_exc()
             print(f"[CANCEL TRACEBACK]\n{tb}", flush=True)
-            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc), "traceback": tb})
+            print(f"[SERVER ERROR]\n{traceback.format_exc()}", flush=True)
+            self._send_json(500, {"ok": False, "error": SERVER_ERROR, "message": SERVER_ERROR})
         finally:
             if conn:
                 conn.close()
@@ -1440,7 +1512,8 @@ class KickTicketHandler(BaseHTTPRequestHandler):
                 conn.rollback()
             tb = traceback.format_exc()
             print(f"[GATE TRACEBACK]\n{tb}", flush=True)
-            self._send_json(500, {"ok": False, "error": str(exc) or repr(exc), "traceback": tb})
+            print(f"[SERVER ERROR]\n{traceback.format_exc()}", flush=True)
+            self._send_json(500, {"ok": False, "error": SERVER_ERROR, "message": SERVER_ERROR})
         finally:
             if conn:
                 conn.close()

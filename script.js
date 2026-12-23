@@ -1213,8 +1213,8 @@ function initMatchesPage() {
       <div class="kt-countdown" data-countdown="${esc(m.dateLabel)}"></div>
       <div class="teams">${renderTeamLabel(m.homeTeam)} <span class="muted" style="font-size:15px">vs</span> ${renderTeamLabel(m.awayTeam)}</div>
       <div class="muted">${esc(m.venue)}</div>
-      ${gateMode ? '' : `<div class="muted" style="font-size:13px">1st: EGP 200 · 2nd: EGP 100 · 3rd: EGP 75</div>`}
-      <div class="row">${gateMode ? `<span class="muted">Ticket verification</span>` : `<b>From EGP 75</b>`}${actionBtn}</div>
+      ${gateMode ? '' : `<div class="muted" style="font-size:13px">1st: EGP ${m.tiers?.FIRST?.price ?? 200} · 2nd: EGP ${m.tiers?.SECOND?.price ?? 100} · 3rd: EGP ${m.tiers?.THIRD?.price ?? 75}</div>`}
+      <div class="row">${gateMode ? `<span class="muted">Ticket verification</span>` : `<b>From EGP ${m.tiers?.THIRD?.price ?? 75}</b>`}${actionBtn}</div>
     </article>
   `;
   }).join('');
@@ -1372,8 +1372,8 @@ function initSeatsPage() {
     note.id = 'kt-limit-note';
     note.className = 'kt-limit-note';
     note.textContent = L(
-      `🎟️ You can book up to ${MAX_SEATS} seats per order, from any class (e.g. 1st + 3rd). Pick them all, see the total, then pay once.`,
-      `🎟️ مسموح بحد أقصى ${MAX_SEATS} مقاعد في الطلب الواحد، ومن أي درجة (مثلًا أولى + تالتة). اختارهم كلهم، وشوف الإجمالي، وبعدين ادفع مرة واحدة.`
+      `🎟️ You can book up to ${MAX_SEATS} seats per account for each match, from any class. Pick them all, see the total, then pay once.`,
+      `🎟️ مسموح بحد أقصى ${MAX_SEATS} مقاعد لكل أكونت في الماتش الواحد، ومن أي درجة. اختارهم كلهم، وشوف الإجمالي، وبعدين ادفع مرة واحدة.`
     );
     tierTabs.parentElement.insertBefore(note, tierTabs);
   }
@@ -1404,13 +1404,15 @@ function initSeatsPage() {
 
   // Hold on the server as soon as the selection changes (requests run one at a time)
   let holdQueue = Promise.resolve();
-  const syncHold = () => {
+  const syncHold = addedKey => {
     holdQueue = holdQueue
       .then(() => holdSeats(match.id, [...picked.values()]))
       .catch(async e => {
         if (!e.status) return;
         alert(e.message);
+        if (addedKey) picked.delete(addedKey);
         await refreshSeats();
+        renderSeatsForRow();
       });
   };
 
@@ -1469,6 +1471,14 @@ function initSeatsPage() {
       });
     });
   }
+
+  ['FIRST', 'SECOND', 'THIRD'].forEach(t => {
+    const info = getTierInfo(t);
+    const tab = tierTabs?.querySelector(`[data-tier="${t}"]`);
+    if (tab) tab.textContent = `${info.name} · EGP ${info.price}`;
+    const sub = stadiumCard?.querySelector(`[data-map-tier="${t}"] .kt-stand-sub`);
+    if (sub) sub.textContent = `EGP ${info.price}`;
+  });
 
   const syncStadiumHighlight = () => {
     if (!stadiumCard) return;
@@ -1589,7 +1599,7 @@ function initSeatsPage() {
           seat.setAttribute('aria-pressed', 'true');
         }
         renderSelection();
-        syncHold();
+        syncHold(picked.has(key) ? key : undefined);
       });
     });
     renderSelection();
@@ -1623,12 +1633,10 @@ function initSeatsPage() {
       try {
         await holdSeats(match.id, [...picked.values()]);
       } catch (e) {
-        if (e.status) {
-          alert(e.message);
-          continueBtn.disabled = false;
-          await refreshSeats();
-          return;
-        }
+        alert(e.status ? e.message : NO_SERVER_MSG());
+        continueBtn.disabled = false;
+        await refreshSeats();
+        return;
       }
       window.location.href = 'checkout.html';
     };
@@ -1637,6 +1645,8 @@ function initSeatsPage() {
   renderRowsDropdown();
   renderSeatsForRow();
 }
+
+const NO_SERVER_MSG = () => L('Could not reach the server, please try again.', 'مقدرناش نوصل للسيرفر، حاول تاني.');
 
 function holdSeats(matchId, seats) {
   return apiRequest('/holds', {
@@ -1666,9 +1676,10 @@ function initCheckoutPage() {
     return;
   }
   const seatList = getPickedSeats();
-  const priceOf = seat => getSeatPrice(seat.label, match.basePrice);
-  const totalPrice = seatList.reduce((sum, seat) => sum + priceOf(seat), 0);
-  const priceText = `EGP ${totalPrice}`;
+  let tiers = match.tiers;
+  const priceOf = seat => tiers?.[seat.section]?.price ?? getSeatPrice(seat.label, match.basePrice);
+  let totalPrice = seatList.reduce((sum, seat) => sum + priceOf(seat), 0);
+  let priceText = `EGP ${totalPrice}`;
   const payBtn = form.querySelector('button[type="submit"]');
   const totalEl = document.querySelector('.card .row b');
   if (payBtn) payBtn.textContent = `Pay ${priceText}`;
@@ -1683,6 +1694,20 @@ function initCheckoutPage() {
       (seatList.length > 1 ? `<div class="kt-order-line kt-order-total"><span>${esc(L(`Total (${seatList.length} seats)`, `الإجمالي (${seatList.length} مقاعد)`))}</span><b>${esc(priceText)}</b></div>` : '');
     payBtn.parentElement.insertBefore(box, payBtn);
   }
+
+  // The cached prices may be old, so ask the server again
+  apiRequest('/matches').then(data => {
+    const fresh = (data.matches || []).find(m => String(m.id) === String(match.id));
+    if (!fresh?.tiers) return;
+    tiers = fresh.tiers;
+    totalPrice = seatList.reduce((sum, seat) => sum + priceOf(seat), 0);
+    priceText = `EGP ${totalPrice}`;
+    if (payBtn) payBtn.textContent = `Pay ${priceText}`;
+    if (totalEl) totalEl.textContent = priceText;
+    document.querySelectorAll('#kt-order-summary .kt-order-line b').forEach((el, i) => {
+      el.textContent = i < seatList.length ? `EGP ${priceOf(seatList[i])}` : priceText;
+    });
+  }).catch(() => {});
 
   const warnBox = document.querySelector('.warn');
   let seconds = 10 * 60;
@@ -1720,7 +1745,6 @@ function initCheckoutPage() {
     const user = getCurrentUser();
     const cardHolder = document.getElementById('nm')?.value?.trim();
 
-    if (SERVER_ONLINE) {
       const digits = (document.getElementById('cn')?.value || '').replace(/\D/g, '');
       payBtn.disabled = true;
       try {
@@ -1754,35 +1778,10 @@ function initCheckoutPage() {
         return;
       } catch (e) {
         payBtn.disabled = false;
-        alert(e.message || 'تعذر إتمام الحجز على السيرفر');
+        alert(e.status ? e.message : NO_SERVER_MSG());
         if (e.status === 409) window.location.href = 'seats.html';
         return;
       }
-    }
-
-    const newTickets = seatList.map(seat => ({
-      code: `KT-${Math.random().toString(36).substring(2, 8).toUpperCase()}`,
-      matchId: match.id, matchTitle: `${match.homeTeam} vs ${match.awayTeam}`,
-      details: `${match.tournament} · ${match.dateLabel}`, venue: match.venue,
-      seat: seat.label, seatDisplay: formatSeatDisplay(seat),
-      holderName: cardHolder || user?.name || 'Fan', price: priceOf(seat), status: 'Valid'
-    }));
-    saveTickets([...newTickets, ...getTickets()]);
-    localStorage.setItem('activeTicketCode', newTickets[0].code);
-    localStorage.setItem('activeOrderCodes', JSON.stringify(newTickets.map(t => t.code)));
-    localStorage.removeItem('selectedSeats');
-
-    const matches = getMatches();
-    const idx = matches.findIndex(m => String(m.id) === String(match.id));
-    if (idx !== -1) {
-      matches[idx].sold = (Number(matches[idx].sold) || 0) + seatList.length;
-      seatList.forEach(seat => {
-        if (matches[idx].tiers?.[seat.section]) matches[idx].tiers[seat.section].sold = (Number(matches[idx].tiers[seat.section].sold) || 0) + 1;
-      });
-      matches[idx].takenSeats = [...new Set([...(matches[idx].takenSeats || []).map(normalizeSeatLabel), ...seatList.map(x => normalizeSeatLabel(x.label))])];
-      saveMatches(matches);
-    }
-    window.location.href = 'ticket.html';
   });
 }
 
@@ -2257,6 +2256,57 @@ function initAdminPage() {
   const tableSection = document.getElementById('admin-matches-section');
   if (!statsEl || !tableSection) return;
 
+  let adminQuery = '';
+  let adminPage = 1;
+
+  // 8. Choose teams and stadium from a list
+  const pickList = (inputId, names) => {
+    const input = document.getElementById(inputId);
+    if (!input) return;
+    let select = document.getElementById(`${inputId}-list`);
+    if (!select) {
+      select = document.createElement('select');
+      select.id = `${inputId}-list`;
+      select.required = true;
+      select.style.width = '100%';
+      input.required = false;
+      input.hidden = true;
+      input.style.display = 'none';
+      input.after(select);
+      select.addEventListener('change', () => {
+        if (select.value !== '__new') { input.value = select.value; return; }
+        const name = (prompt(L('New name (in English)', 'الاسم الجديد (بالإنجليزي)')) || '').trim();
+        if (name && ![...select.options].some(o => o.value === name)) select.add(new Option(name, name), 1);
+        select.value = name;
+        input.value = name;
+      });
+    }
+    const all = [...new Set([...names, input.value].filter(Boolean))].sort();
+    select.innerHTML = '';
+    select.add(new Option(L('Choose…', 'اختار…'), ''));
+    all.forEach(n => select.add(new Option(n, n)));
+    select.add(new Option(L('+ Add new', '+ إضافة جديد'), '__new'));
+    select.value = input.value;
+  };
+
+  const fillLists = async () => {
+    const matches = getMatches();
+    let teams = matches.flatMap(m => [m.homeTeam, m.awayTeam]);
+    let venues = matches.map(m => m.venue);
+    const apply = () => {
+      pickList('m-home', teams);
+      pickList('m-away', teams);
+      pickList('m-venue', venues);
+    };
+    apply();
+    try {
+      const data = await apiRequest('/admin/lists');
+      teams = data.teams;
+      venues = data.venues;
+      apply();
+    } catch (_) {}
+  };
+
   const renderAdmin = () => {
     const matches = getMatches();
     const totalSold = matches.reduce((s, m) => s + (Number(m.sold) || 0), 0);
@@ -2286,9 +2336,29 @@ function initAdminPage() {
 
     tableSection.innerHTML = `
       <h2>Manage matches and pricing</h2>
+      <input type="search" id="kt-admin-search" placeholder="${esc(L('Search team, stadium or date', 'دور باسم الفريق أو الاستاد أو التاريخ'))}" value="${esc(adminQuery)}" />
       <div class="table head"><span>Match</span><span>Date</span><span>Stadium</span><span>Tiers (1st/2nd/3rd)</span><span>Sold / Capacity</span><span></span></div>
-      ${matches.map(m => `<div class="table"><div>${renderMatchTitleInline(m.homeTeam, m.awayTeam)}</div><span>${esc(m.dateLabel)}</span><span>${esc(m.venue)}</span><span>200 / 100 / 75 EGP</span><span>${Number(m.sold).toLocaleString('en-US')} / ${Number(m.capacity).toLocaleString('en-US')}</span><span style="display:flex;gap:6px"><button class="btn sm" data-edit-match="${esc(m.id)}" type="button">Edit</button><button class="btn sm alt" data-del-match="${esc(m.id)}" type="button">Delete</button></span></div>`).join('')}
-    `;
+      <div id="kt-admin-rows"></div>
+      <div class="row" style="justify-content:center;gap:12px">
+        <button class="btn sm alt" type="button" id="kt-prev">${esc(L('Previous', 'السابق'))}</button>
+        <span class="muted" id="kt-page"></span>
+        <button class="btn sm alt" type="button" id="kt-next">${esc(L('Next', 'التالي'))}</button>
+      </div>`;
+    const drawRows = () => {
+      const q = adminQuery.trim().toLowerCase();
+      const found = matches.filter(m => !q || [m.homeTeam, m.awayTeam, AR_TEAMS[String(m.homeTeam).toLowerCase()], AR_TEAMS[String(m.awayTeam).toLowerCase()], getTeamCode(m.homeTeam), getTeamCode(m.awayTeam), m.venue, m.dateLabel].join(' ').toLowerCase().includes(q));
+      const pages = Math.max(1, Math.ceil(found.length / 15));
+      adminPage = Math.min(Math.max(adminPage, 1), pages);
+      tableSection.querySelector('#kt-admin-rows').innerHTML = found.slice((adminPage - 1) * 15, adminPage * 15).map(m => `<div class="table"><div>${renderMatchTitleInline(m.homeTeam, m.awayTeam)}</div><span>${esc(m.dateLabel)}</span><span>${esc(m.venue)}</span><span>${m.tiers?.FIRST?.price ?? 200} / ${m.tiers?.SECOND?.price ?? 100} / ${m.tiers?.THIRD?.price ?? 75} EGP</span><span>${Number(m.sold).toLocaleString('en-US')} / ${Number(m.capacity).toLocaleString('en-US')}</span><span style="display:flex;gap:6px"><button class="btn sm" data-edit-match="${esc(m.id)}" type="button">Edit</button><button class="btn sm alt" data-del-match="${esc(m.id)}" type="button">Delete</button></span></div>`).join('');
+      tableSection.querySelector('#kt-page').textContent = `${adminPage} / ${pages}`;
+      tableSection.querySelector('#kt-prev').disabled = adminPage === 1;
+      tableSection.querySelector('#kt-next').disabled = adminPage === pages;
+      bindRows();
+    };
+    tableSection.querySelector('#kt-admin-search').addEventListener('input', e => { adminQuery = e.target.value; adminPage = 1; drawRows(); });
+    tableSection.querySelector('#kt-prev').addEventListener('click', () => { adminPage--; drawRows(); });
+    tableSection.querySelector('#kt-next').addEventListener('click', () => { adminPage++; drawRows(); });
+    function bindRows() {
     tableSection.querySelectorAll('[data-edit-match]').forEach(btn => btn.addEventListener('click', () => openModal(btn.dataset.editMatch)));
     tableSection.querySelectorAll('[data-del-match]').forEach(btn => {
       btn.addEventListener('click', async () => {
@@ -2299,13 +2369,15 @@ function initAdminPage() {
             const fresh = await apiRequest('/matches');
             const list = Array.isArray(fresh) ? fresh : (fresh?.matches || []);
             saveMatches(list.map(normalizeServerMatch));
-          } catch (_) {}
+          } catch (err) { alert(err.message); }
         } else {
           saveMatches(getMatches().filter(x => String(x.id) !== String(mid)));
         }
         renderAdmin();
       });
     });
+    }
+    drawRows();
   };
 
   const modal = document.getElementById('match-modal');
@@ -2326,6 +2398,7 @@ function initAdminPage() {
     document.getElementById('m-price').value = existing ? existing.basePrice : 75;
     document.getElementById('m-capacity').value = existing ? existing.capacity : 10000;
     modal.hidden = false;
+    fillLists();
   };
 
   if (addBtn) addBtn.addEventListener('click', () => openModal(''));
