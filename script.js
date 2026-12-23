@@ -817,7 +817,9 @@ function initAccountPage() {
       .kt-acc-row b { overflow-wrap: anywhere; }
       .kt-acc-end { margin-inline-start: auto; }
       .kt-acc-foot { text-align: center; margin-top: 18px; }
-      .kt-acc-logout { background: none; border: 0; color: #f87171; font: inherit; cursor: pointer; padding: 8px 16px; }
+      .kt-acc-logout { background: #dc2626; border: 0; border-radius: 12px; color: #fff; font: inherit; font-weight: 700; cursor: pointer; padding: 12px 48px; min-width: 200px; }
+      .kt-acc-logout:hover { background: #b91c1c; }
+      .kt-acc-logout:focus-visible { outline: 3px solid #fca5a5; outline-offset: 2px; }
     `;
     document.head.append(style);
   }
