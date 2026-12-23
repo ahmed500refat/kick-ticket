@@ -324,6 +324,9 @@ function injectMobilePolishStyles() {
     .kt-pw-wrap input { width: 100% !important; max-width: 100% !important; flex: none !important; padding-right: 42px !important; }
     .kt-pw-toggle { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); background: transparent; border: none; color: #475569; cursor: pointer; padding: 4px; display: inline-flex; align-items: center; justify-content: center; border-radius: 6px; z-index: 3; }
     .kt-pw-toggle:hover { color: #0f172a; background: rgba(15, 23, 42, 0.08); }
+    .kt-forgot-link { background: none; border: none; padding: 2px 0; cursor: pointer; font-family: 'Cairo', sans-serif; font-weight: 700; font-size: 14px; color: var(--accent, #22c55e); text-underline-offset: 4px; }
+    .kt-forgot-link:hover, .kt-forgot-link:focus-visible { text-decoration: underline; }
+    html[dir="rtl"] .kt-forgot-row { text-align: left !important; }
     .kt-forgot-row { display: block; width: 100%; flex: 0 0 100%; margin-top: 6px; text-align: right; }
     .kt-modal-backdrop { position: fixed; inset: 0; background: rgba(2, 6, 23, 0.72); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 10000; }
     .kt-modal-backdrop[hidden] { display: none !important; }
@@ -645,7 +648,7 @@ function openUpdateProfileModal(onSaved) {
           <div class="kt-field">
             <label for="kt-up-current-pw">Current Password (required to save)</label>
             <input type="password" id="kt-up-current-pw" required autocomplete="current-password" placeholder="Enter your password" />
-            <button type="button" id="kt-up-forgot" style="background:none;border:none;color:#38bdf8;cursor:pointer;padding:0;margin-top:6px;font-size:13px;text-decoration:underline;align-self:flex-start">نسيت كلمة السر؟</button>
+            <button type="button" id="kt-up-forgot" class="kt-forgot-link" style="align-self:flex-start;margin-top:6px">${esc(L('Forgot password?', 'هل نسيت كلمة السر؟'))}</button>
           </div>
           <div id="kt-up-err" style="color:#FCA5A5;font-size:13px;min-height:16px"></div>
           <div class="row" style="justify-content:flex-end;gap:8px;margin-top:4px">
@@ -737,7 +740,7 @@ function openUpdateProfileModal(onSaved) {
     } catch (err) {
       saveBtn.disabled = false;
       if (err.status === 403) {
-        errBox.textContent = 'كلمة السر غير صحيحة. جرّب تاني أو اضغط "نسيت كلمة السر؟".';
+        errBox.textContent = L('Wrong password. Try again or tap "Forgot password?".', 'كلمة السر غير صحيحة. جرّب تاني أو اضغط "هل نسيت كلمة السر؟".');
         currentPwInput.select();
       } else if (err.status === 401) {
         errBox.textContent = 'انتهت الجلسة. سجّل دخول تاني.';
@@ -989,7 +992,7 @@ function initAuthPage() {
   if (pwInput && !document.getElementById('forgot-password-view')) {
     const forgotLinkWrap = document.createElement('div');
     forgotLinkWrap.className = 'kt-forgot-row';
-    forgotLinkWrap.innerHTML = `<button type="button" id="forgot-password-link" style="background:none;border:none;color:#38bdf8;cursor:pointer;padding:0;font-size:13px;text-decoration:underline">نسيت كلمة السر؟ (OTP)</button>`;
+    forgotLinkWrap.innerHTML = `<button type="button" id="forgot-password-link" class="kt-forgot-link">${L('Forgot password?', 'هل نسيت كلمة السر؟')}</button>`;
     const pwContainer = pwInput.closest('.kt-pw-wrap') || pwInput;
     pwContainer.insertAdjacentElement('afterend', forgotLinkWrap);
 
@@ -1003,19 +1006,19 @@ function initAuthPage() {
     recoveryView.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
         <div>
-          <h2 style="margin:0;font-size:20px">استعادة كلمة السر</h2>
-          <div class="muted" style="font-size:13px;margin-top:2px">أدخل الجيميل لإرسال رمز تحقق صالح لمدة 3 دقائق</div>
+          <h2 style="margin:0;font-size:20px">${L('Reset password', 'استعادة كلمة السر')}</h2>
+          <div class="muted" style="font-size:13px;margin-top:2px">${L('Enter your Gmail to get a code valid for 3 minutes', 'أدخل الجيميل لإرسال رمز تحقق صالح لمدة 3 دقائق')}</div>
         </div>
-        <button type="button" class="btn sm alt" id="fp-back-login">العودة للدخول</button>
+        <button type="button" class="btn sm alt" id="fp-back-login">${L('Back to login', 'العودة للدخول')}</button>
       </div>
 
       <div style="display:flex;flex-direction:column;gap:6px">
-        <label for="fp-contact" style="font-size:13px;font-weight:600">الجيميل</label>
+        <label for="fp-contact" style="font-size:13px;font-weight:600">${L('Gmail', 'الجيميل')}</label>
         <input type="text" id="fp-contact" placeholder="example@gmail.com" style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text)" />
       </div>
 
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-        <button type="button" class="btn" id="fp-send-otp">إرسال الرمز</button>
+        <button type="button" class="btn" id="fp-send-otp">${L('Send code', 'إرسال الرمز')}</button>
         <span id="fp-timer" style="font-size:13px;font-weight:700;color:#38bdf8"></span>
       </div>
 
@@ -1023,14 +1026,14 @@ function initAuthPage() {
 
       <div id="fp-step2" hidden style="display:flex;flex-direction:column;gap:12px;padding-top:6px;border-top:1px solid var(--line)">
         <div style="display:flex;flex-direction:column;gap:6px">
-          <label for="fp-otp" style="font-size:13px;font-weight:600">رمز التحقق (OTP)</label>
-          <input type="text" id="fp-otp" maxlength="6" placeholder="أدخل الكود المكون من 6 أرقام" style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text);letter-spacing:3px" />
+          <label for="fp-otp" style="font-size:13px;font-weight:600">${L('Verification code (OTP)', 'رمز التحقق (OTP)')}</label>
+          <input type="text" id="fp-otp" maxlength="6" placeholder="${L('Enter the 6-digit code', 'أدخل الكود المكون من 6 أرقام')}" style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text);letter-spacing:3px" />
         </div>
         <div style="display:flex;flex-direction:column;gap:6px">
-          <label for="fp-new-pw" style="font-size:13px;font-weight:600">كلمة المرور الجديدة</label>
-          <input type="password" id="fp-new-pw" placeholder="أدخل كلمة المرور الجديدة" style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text)" />
+          <label for="fp-new-pw" style="font-size:13px;font-weight:600">${L('New password', 'كلمة المرور الجديدة')}</label>
+          <input type="password" id="fp-new-pw" placeholder="${L('Enter a new password', 'أدخل كلمة المرور الجديدة')}" style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text)" />
         </div>
-        <button type="button" class="btn" id="fp-confirm-reset">حفظ كلمة المرور الجديدة</button>
+        <button type="button" class="btn" id="fp-confirm-reset">${L('Save new password', 'حفظ كلمة المرور الجديدة')}</button>
       </div>
     `;
     authForm.parentElement?.append(recoveryView);
@@ -1055,19 +1058,19 @@ function initAuthPage() {
       if (countdownInterval) clearInterval(countdownInterval);
       let left = OTP_WINDOW_SEC;
       sendBtn.disabled = true;
-      sendBtn.textContent = 'إعادة إرسال الرمز';
+      sendBtn.textContent = L('Resend code', 'إعادة إرسال الرمز');
       timerEl.style.color = '#38bdf8';
-      timerEl.textContent = `الرمز صالح خلال ${formatClock(left)}`;
+      timerEl.textContent = L(`Code valid for ${formatClock(left)}`, `الرمز صالح خلال ${formatClock(left)}`);
 
       countdownInterval = setInterval(() => {
         left -= 1;
         if (left > 0) {
-          timerEl.textContent = `الرمز صالح خلال ${formatClock(left)}`;
+          timerEl.textContent = L(`Code valid for ${formatClock(left)}`, `الرمز صالح خلال ${formatClock(left)}`);
         } else {
           clearInterval(countdownInterval);
           countdownInterval = null;
           timerEl.style.color = '#FCA5A5';
-          timerEl.textContent = 'انتهت مدة الـ 3 دقائق — يمكنك إعادة إرسال رمز جديد الآن';
+          timerEl.textContent = L('3 minutes are up. You can send a new code now.', 'انتهت مدة الـ 3 دقائق — يمكنك إعادة إرسال رمز جديد الآن');
           sendBtn.disabled = false;
         }
       }, 1000);
@@ -1107,7 +1110,7 @@ function initAuthPage() {
       msgEl.textContent = '';
       if (!contact) {
         msgEl.style.color = '#FCA5A5';
-        msgEl.textContent = 'أدخل الجيميل أولاً';
+        msgEl.textContent = L('Enter your Gmail first', 'أدخل الجيميل أولاً');
         return;
       }
       sendBtn.disabled = true;
@@ -1117,12 +1120,12 @@ function initAuthPage() {
         resolvedEmail = res.email || contact;
         step2El.hidden = false;
         msgEl.style.color = '#4ade80';
-        msgEl.textContent = res.message || 'تم إرسال الرمز إلى الجيميل، أدخله خلال 3 دقائق';
+        msgEl.textContent = L('Code sent to your Gmail. Enter it within 3 minutes.', res.message || 'تم إرسال الرمز إلى الجيميل، أدخله خلال 3 دقائق');
         startCountdown();
       } catch (err) {
         sendBtn.disabled = false;
         msgEl.style.color = '#FCA5A5';
-        msgEl.textContent = err.message || 'تعذر إرسال الرمز';
+        msgEl.textContent = L('Could not send the code', err.message || 'تعذر إرسال الرمز');
       }
     });
 
@@ -1131,7 +1134,7 @@ function initAuthPage() {
       const newPassword = recoveryView.querySelector('#fp-new-pw').value;
       if (!otp || !newPassword) {
         msgEl.style.color = '#FCA5A5';
-        msgEl.textContent = 'أدخل رمز OTP وكلمة المرور الجديدة';
+        msgEl.textContent = L('Enter the code and a new password', 'أدخل رمز OTP وكلمة المرور الجديدة');
         return;
       }
       try {
@@ -1142,16 +1145,16 @@ function initAuthPage() {
         if (countdownInterval) clearInterval(countdownInterval);
         timerEl.textContent = '';
         sendBtn.disabled = false;
-        sendBtn.textContent = 'إرسال الرمز';
+        sendBtn.textContent = L('Send code', 'إرسال الرمز');
         msgEl.style.color = '#4ade80';
-        msgEl.textContent = `${res.message || 'تم تحديث كلمة المرور بنجاح'} — يمكنك الآن العودة وتسجيل الدخول.`;
+        msgEl.textContent = L('Password updated. You can now go back and log in.', `${res.message || 'تم تحديث كلمة المرور بنجاح'} — يمكنك الآن العودة وتسجيل الدخول.`);
         const emField = document.getElementById('em');
         const pwField = document.getElementById('pw');
         if (emField && resolvedEmail) emField.value = resolvedEmail;
         if (pwField && newPassword) pwField.value = newPassword;
       } catch (err) {
         msgEl.style.color = '#FCA5A5';
-        msgEl.textContent = err.message || 'تعذر تغيير كلمة المرور';
+        msgEl.textContent = L('Could not change the password', err.message || 'تعذر تغيير كلمة المرور');
       }
     });
   }
@@ -2557,17 +2560,20 @@ function initAdminPage() {
   if (gateModal && closeGateModalBtn) {
     closeGateModalBtn.addEventListener('click', () => {
       gateModal.hidden = true;
+      delete gateModal.dataset.unlocked;
       if (window.location.hash === '#gate-access') history.replaceState(null, '', 'admin.html');
     });
     gateModal.addEventListener('click', e => {
       if (e.target === gateModal) {
         gateModal.hidden = true;
-        if (window.location.hash === '#gate-access') history.replaceState(null, '', 'admin.html');
+        delete gateModal.dataset.unlocked;
+      if (window.location.hash === '#gate-access') history.replaceState(null, '', 'admin.html');
       }
     });
-    if (window.location.hash === '#gate-access') {
+    if (window.location.hash === '#gate-access' && !gateModal.dataset.unlocked) {
       gateModal.hidden = true;
       askGateUnlock(() => {
+        gateModal.dataset.unlocked = '1';
         gateModal.hidden = false;
         gateEmailInput?.focus();
       });
@@ -2809,7 +2815,7 @@ function applyLang() {
   root.lang = isAr() ? 'ar' : 'en';
   root.dir = isAr() ? 'rtl' : 'ltr';
   root.classList.toggle('lang-ar', isAr());
-  if (isAr() && !document.getElementById('kt-arabic-font')) {
+  if (!document.getElementById('kt-arabic-font')) {
     const link = document.createElement('link');
     link.id = 'kt-arabic-font';
     link.rel = 'stylesheet';
